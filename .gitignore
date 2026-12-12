@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Blender scene files & backups
+*.blend
+*.blend[0-9]*
+*.blend@
+
+# Legacy backups & temporary root artifacts
+_orig/
+_v1_backup/
+r61
+
+# Renders & media outputs
+renders/
+out/
+*.png
+*.jpg
+*.jpeg
+*.exr
+*.mp4
+*.mkv
+*.mov
+*.avi
+
+# Heavy audio assets (reproducible via tools/build_sound_library.py and build_all.py)
+sounds/music/
+sounds/ambience/
+sounds/sfx/
+sounds/generated/
+sounds/*.wav
+sounds/*.mp3
+sounds/*.ogg
+sounds/*.flac
+sounds/custom/*
+!sounds/custom/README.txt
+*.part
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
