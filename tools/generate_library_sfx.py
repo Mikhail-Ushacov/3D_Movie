@@ -385,6 +385,403 @@ def snow_impact(n, rng, ch, hard=False):
 
 
 # --------------------------------------------------------------------------- #
+#  Sounds for the gaps in sounds/MISSING.md
+# --------------------------------------------------------------------------- #
+def _ping_at(x, off, freq, amp, decay):
+    i = max(0, int(off * SR))
+    m = min(len(x) - i, int(0.9 * SR))
+    if m <= 0:
+        return
+    t = np.arange(m) / SR
+    x[i:i + m] += amp * np.sin(2 * math.pi * freq * t) * np.exp(-t / decay)
+
+
+def _burst_at(x, rng, off, lo, hi, amp, decay, peak_dur=0.5):
+    i = max(0, int(off * SR))
+    m = min(len(x) - i, int((peak_dur + decay * 4) * SR))
+    if m <= 0:
+        return
+    seg = _fft_filter(_noise(m, rng), lo, hi) * _env(m, 0.0015, decay)
+    x[i:i + m] += seg * amp
+
+
+def _thump_at(x, off, freq, amp, decay):
+    i = max(0, int(off * SR))
+    m = min(len(x) - i, int(0.6 * SR))
+    if m <= 0:
+        return
+    t = np.arange(m) / SR
+    x[i:i + m] += amp * np.sin(2 * math.pi * freq * t) * np.exp(-t / decay)
+
+
+def _snap(x, rng, off, amp=1.0):
+    _burst_at(x, rng, off, 1800, 6500, 0.8 * amp, 0.025)
+    _ping_at(x, off, rng.uniform(2300, 2800), 0.35 * amp, 0.07)
+    _burst_at(x, rng, off, 800, 2400, 0.4 * amp, 0.02)
+
+
+def _ratchet(x, rng, off, count=4, amp=1.0):
+    for k in range(count):
+        _burst_at(x, rng, off + k * 0.045, 2800, 7500, (0.5 - 0.08 * k) * amp, 0.008)
+
+
+def ski_bindings(n, rng, ch, fasten=True):
+    x = np.zeros(n, np.float32)
+    if fasten:
+        _thump_at(x, 0.05, 85, 0.5, 0.09)                    # boot steps in
+        _burst_at(x, rng, 0.10, 120, 500, 0.6, 0.06)         # boot in snow
+        _snap(x, rng, 0.30)                                  # toe piece locks
+        _ratchet(x, rng, 0.55, 4)                            # heel lever ratchet
+        _snap(x, rng, 0.85, 0.9)
+        _burst_at(x, rng, 1.05, 700, 2200, 0.7, 0.03)        # second buckle
+        _ratchet(x, rng, 1.20, 3, 0.8)
+        _snap(x, rng, 1.45, 0.85)
+        _burst_at(x, rng, 1.70, 150, 700, 0.5, 0.10)         # strap settles
+    else:
+        _snap(x, rng, 0.15)                                  # buckle releases
+        _ping_at(x, 0.20, 1500, 0.3, 0.18)                   # spring boing (metal)
+        _ping_at(x, 0.22, 900, 0.2, 0.22)
+        _ratchet(x, rng, 0.45, 3, 0.7)                       # strap loosens
+        _burst_at(x, rng, 0.75, 700, 2200, 0.7, 0.03)
+        _snap(x, rng, 1.00, 0.9)                             # other buckle
+        _ping_at(x, 1.05, 1350, 0.28, 0.18)
+        _burst_at(x, rng, 1.30, 150, 700, 0.5, 0.10)
+    return x
+
+
+def gear_toss_snow(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    # poles / bindings clatter through the air and on landing
+    for off, f, a in ((0.08, 1850, 0.5), (0.11, 2630, 0.35), (0.16, 1420, 0.4),
+                      (0.34, 2150, 0.35), (0.40, 980, 0.3)):
+        _ping_at(x, off, f * rng.uniform(0.97, 1.03), a, 0.16)
+    _burst_at(x, rng, 0.08, 2500, 8000, 0.5, 0.015)
+    _burst_at(x, rng, 0.36, 2000, 7000, 0.45, 0.015)
+    # board/skis thump into snow
+    _thump_at(x, 0.62, 62, 0.9, 0.13)
+    _burst_at(x, rng, 0.62, 180, 2600, 0.8, 0.16)
+    _burst_at(x, rng, 0.85, 500, 4000, 0.3, 0.05)
+    _thump_at(x, 0.92, 78, 0.4, 0.09)
+    return x
+
+
+def sled_snowbank_stop(n, rng, ch):
+    t = np.arange(n) / SR
+    x = np.zeros(n, np.float32)
+    # wooden runners groan as speed dies (0 - 0.5 s)
+    f = np.linspace(115, 72, int(0.55 * SR))
+    ph = 2 * math.pi * np.cumsum(f) / SR
+    groan = np.sin(ph) * (0.6 + 0.4 * np.sin(2 * math.pi * 9 * t[:len(f)]))
+    x[:len(f)] += groan * np.exp(-t[:len(f)] / 0.45) * 0.5
+    x[:len(f)] += _fft_filter(_noise(len(f), rng), 250, 900) * _env(len(f), 0.01, 0.3) * 0.4
+    # the hit: big snow burst + wood crack
+    _thump_at(x, 0.50, 54, 1.0, 0.20)
+    _burst_at(x, rng, 0.50, 140, 3300, 1.1, 0.30, peak_dur=0.4)
+    _burst_at(x, rng, 0.50, 900, 3200, 0.5, 0.05)
+    _ping_at(x, 0.52, 320, 0.25, 0.12)
+    # settling: powder trickles down the bank
+    for k in range(6):
+        _burst_at(x, rng, 0.95 + k * rng.uniform(0.12, 0.22), 1400, 5200,
+                  rng.uniform(0.08, 0.2), 0.03)
+    _thump_at(x, 1.15, 70, 0.3, 0.12)
+    return x
+
+
+def gondola_door(n, rng, ch, opening=True):
+    t = np.arange(n) / SR
+    x = np.zeros(n, np.float32)
+    slide = np.zeros(n, np.float32)
+    if opening:
+        _burst_at(x, rng, 0.06, 2600, 9000, 0.35, 0.30)      # pneumatic release
+        _burst_at(x, rng, 0.06, 1200, 4000, 0.2, 0.02)
+        a, b = 0.18, 1.35
+        _thump_at(x, 1.38, 82, 0.45, 0.14)                   # panel stops
+    else:
+        a, b = 0.05, 1.20
+        _burst_at(x, rng, 1.22, 2600, 9000, 0.4, 0.22)       # seal puff
+        _thump_at(x, 1.30, 72, 0.8, 0.20)                    # seal thud
+        _burst_at(x, rng, 1.55, 2000, 6000, 0.3, 0.015)      # latch
+    i0, i1 = int(a * SR), int(b * SR)
+    m = i1 - i0
+    env = np.ones(m, np.float32)
+    r = int(0.18 * SR)
+    env[:r] = np.linspace(0, 1, r)
+    env[-r:] = np.linspace(1, 0.2, r)
+    slide[i0:i1] = _fft_filter(_noise(m, rng), 110, 650) * env
+    slide[i0:i1] *= (0.75 + 0.25 * np.sin(2 * math.pi * 6.5 * t[i0:i1]))   # rollers
+    x += slide * 0.85
+    return x
+
+
+def wood_veranda_steps(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    step = 0.56
+    k = 0
+    while k * step < n / SR - 0.7:
+        off = k * step + rng.uniform(-0.015, 0.015)
+        _thump_at(x, off, rng.uniform(140, 195), 0.75, 0.09)          # plank knock
+        _burst_at(x, rng, off, 90, 550, 0.8, 0.05)
+        # creaking board as weight shifts
+        i = int((off + 0.03) * SR)
+        m = int(0.20 * SR)
+        if i + m < n:
+            tt = np.arange(m) / SR
+            f = np.linspace(rng.uniform(260, 340), rng.uniform(180, 230), m)
+            f *= 1.0 + 0.03 * np.sin(2 * math.pi * 11 * tt)
+            ph = 2 * math.pi * np.cumsum(f) / SR
+            x[i:i + m] += np.sin(ph) * _env(m, 0.01, 0.09) * rng.uniform(0.16, 0.3)
+            x[i:i + m] += _fft_filter(_noise(m, rng), 600, 1900) * _env(m, 0.01, 0.08) * 0.18
+        k += 1
+    return x
+
+
+def mug_on_wood(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    _thump_at(x, 0.15, 132, 0.85, 0.12)                                # wooden table knock
+    _burst_at(x, rng, 0.15, 100, 650, 0.7, 0.04)
+    for f, a, d in ((2350, 0.5, 0.45), (3180, 0.32, 0.32), (4270, 0.18, 0.2)):
+        _ping_at(x, 0.16, f * rng.uniform(0.99, 1.01), a, d)          # ceramic ring
+    _burst_at(x, rng, 0.16, 2500, 7500, 0.35, 0.012)
+    # liquid sloshes inside
+    i = int(0.38 * SR)
+    m = int(0.35 * SR)
+    tt = np.arange(m) / SR
+    x[i:i + m] += _fft_filter(_noise(m, rng), 650, 1800) * _env(m, 0.01, 0.16) * (0.6 + 0.4 * np.sin(2 * math.pi * 6 * tt)) * 0.22
+    # second, lighter touch: handle / coaster
+    _thump_at(x, 0.95, 165, 0.4, 0.09)
+    _ping_at(x, 0.96, 2620, 0.28, 0.3)
+    _burst_at(x, rng, 0.96, 200, 800, 0.3, 0.03)
+    return x
+
+
+def capybara_snort(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    for off in (0.15, 0.58, 1.0):
+        _burst_at(x, rng, off, 240, 1050, 0.85, 0.085)                # breath puff
+        i = int(off * SR)
+        m = int(0.16 * SR)
+        tt = np.arange(m) / SR
+        rumble = np.sin(2 * math.pi * rng.uniform(150, 185) * tt) * (0.5 + 0.5 * np.sin(2 * math.pi * 24 * tt))
+        x[i:i + m] += rumble * _env(m, 0.01, 0.07) * 0.35             # contented rumble
+    for off in (0.38, 0.82):                                          # soft happy chirr
+        i = int(off * SR)
+        m = int(0.13 * SR)
+        tt = np.arange(m) / SR
+        f = np.linspace(820, 1240, m)
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        x[i:i + m] += np.sin(ph) * _env(m, 0.01, 0.05) * 0.13
+    return x
+
+
+def pigeon_coo(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    for off in (0.20, 0.98, 1.76):
+        i = int(off * SR)
+        m = int(0.62 * SR)
+        tt = np.arange(m) / SR
+        f = np.where(tt < 0.3, np.linspace(410, 275, m), np.linspace(275, 325, m))
+        # smooth the two segments
+        f = np.convolve(f, np.ones(120) / 120, mode="same")
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        vib = 0.85 + 0.15 * np.sin(2 * math.pi * 12 * tt)
+        coo = (np.sin(ph) + 0.4 * np.sin(2 * ph) + 0.15 * np.sin(3 * ph)) * vib
+        x[i:min(i + m, n)] += coo[:max(0, min(m, n - i))] * _env(min(m, n - i), 0.07, 0.30) * 0.55
+        _burst_at(x, rng, off, 450, 1200, 0.07, 0.25)
+    return x
+
+
+def pigeon_flap(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    off = 0.05
+    amp = 1.0
+    for gap in (0.24, 0.20, 0.16, 0.13, 0.11, 0.10):
+        _burst_at(x, rng, off, 650, 3300, amp, 0.055)
+        _burst_at(x, rng, off, 180, 700, amp * 0.4, 0.05)
+        off += gap
+        amp *= 0.82
+    return x
+
+
+def firecracker_pops(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    times = []
+    t = 0.08
+    while t < 0.85:
+        times.append(t)
+        t += rng.uniform(0.05, 0.13)
+    t = 0.95
+    while t < 2.3:
+        times.append(t)
+        t += rng.uniform(0.18, 0.42)
+    times += [2.55, 2.95]
+    for off in times:
+        a = rng.uniform(0.45, 1.0)
+        _burst_at(x, rng, off, 1700, 10000, a, 0.016)                 # crack
+        i = int(off * SR)
+        m = int(0.05 * SR)
+        tt = np.arange(m) / SR
+        f = np.linspace(290, 75, m)
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        x[i:i + m] += np.sin(ph) * _env(m, 0.001, 0.02) * a * 0.55     # body pop
+        _burst_at(x, rng, off + 0.07, 2000, 6500, a * 0.2, 0.008)      # echo tick
+    return x
+
+
+def crowd_aah(n, rng, ch):
+    t = np.arange(n) / SR
+    f0 = np.linspace(195, 245, n) * (1.0 + 0.006 * np.sin(2 * math.pi * 5.3 * t))
+    env = _env(n, 0.5, 9.9) * np.exp(-np.maximum(0, t - 1.7) / 0.55)
+    x = np.zeros(n, np.float32)
+    for mult, g in ((0.94, 0.30), (1.0, 0.50), (1.06, 0.30)):          # crowd layers
+        ph = 2 * math.pi * np.cumsum(f0 * mult) / SR + rng.uniform(0, 6)
+        voice = np.zeros(n, np.float32)
+        for k in range(1, 13):
+            fk = 210 * mult * k
+            w = 0.0
+            for formant in (730, 1090, 2440):
+                w += math.exp(-((fk - formant) / (formant * 0.38)) ** 2)
+            amp = w * (1.0 / (k ** 0.7)) * 0.32 + (0.05 if k == 1 else 0.0)
+            voice += amp * np.sin(k * ph + rng.uniform(0, 0.4))
+        x += voice * g
+    x = x * env
+    x += _fft_filter(_noise(n, rng), 800, 2600) * env * 0.05           # breath
+    return x
+
+
+def wet_barefoot_steps(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    step = 0.52
+    k = 0
+    while k * step < n / SR - 0.5:
+        off = k * step + rng.uniform(-0.01, 0.01)
+        gain = rng.uniform(0.8, 1.0) * (1.0 if k % 2 == 0 else 0.85)
+        _burst_at(x, rng, off, 320, 3600, 0.9 * gain, 0.032)           # wet slap
+        _burst_at(x, rng, off, 550, 1600, 0.35 * gain, 0.085)          # squelch
+        _thump_at(x, off, 175, 0.35 * gain, 0.05)
+        for d_off in (0.05, 0.13):                                     # droplets
+            i = int((off + d_off) * SR)
+            m = int(0.06 * SR)
+            if i + m < n:
+                tt = np.arange(m) / SR
+                f = np.linspace(rng.uniform(1200, 1600), 620, m)
+                ph = 2 * math.pi * np.cumsum(f) / SR
+                x[i:i + m] += np.sin(ph) * _env(m, 0.002, 0.025) * 0.16 * gain
+        k += 1
+    return x
+
+
+def shoji_slide(n, rng, ch):
+    t = np.arange(n) / SR
+    x = np.zeros(n, np.float32)
+    m = int(1.25 * SR)
+    slide = _fft_filter(_noise(m, rng), 420, 1750)
+    env = np.ones(m, np.float32)
+    env[:int(0.25 * SR)] = np.linspace(0, 1, int(0.25 * SR))
+    env[int(0.95 * SR):] = np.linspace(1, 0.25, m - int(0.95 * SR))
+    x[:m] += slide * env * (0.8 + 0.2 * np.sin(2 * math.pi * 0.8 * t[:m])) * 0.65
+    for off in (0.35, 0.72, 1.05):                                     # paper/wood friction
+        i = int(off * SR)
+        mm = int(0.16 * SR)
+        tt = np.arange(mm) / SR
+        f = np.linspace(rng.uniform(700, 850), rng.uniform(950, 1200), mm)
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        x[i:i + mm] += np.sin(ph) * _env(mm, 0.01, 0.06) * 0.07
+    _burst_at(x, rng, 0.03, 800, 2600, 0.3, 0.015)                     # start tick
+    _thump_at(x, 1.32, 210, 0.45, 0.08)                                # frame knock
+    _burst_at(x, rng, 1.32, 500, 1800, 0.35, 0.03)
+    return x
+
+
+def onsen_splash(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    _burst_at(x, rng, 0.10, 180, 2600, 1.05, 0.34, peak_dur=0.25)      # body enters
+    _thump_at(x, 0.10, 88, 0.55, 0.22)
+    _burst_at(x, rng, 0.72, 300, 3200, 0.5, 0.20, peak_dur=0.15)       # secondary splash
+    for _ in range(12):                                                # droplets
+        off = rng.uniform(0.12, 1.0)
+        i = int(off * SR)
+        m = int(0.06 * SR)
+        if i + m >= n:
+            continue
+        tt = np.arange(m) / SR
+        f = np.linspace(rng.uniform(1000, 1900), 520, m)
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        x[i:i + m] += np.sin(ph) * _env(m, 0.002, 0.03) * rng.uniform(0.1, 0.26)
+    for k in range(7):                                                 # bubbles rise
+        off = 1.25 + k * rng.uniform(0.10, 0.20)
+        i = int(off * SR)
+        m = int(0.08 * SR)
+        if i + m >= n:
+            continue
+        tt = np.arange(m) / SR
+        f = np.linspace(280, 640, m)
+        ph = 2 * math.pi * np.cumsum(f) / SR
+        x[i:i + m] += np.sin(ph) * _env(m, 0.005, 0.04) * 0.12
+    return x
+
+
+def polaroid_print(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    _burst_at(x, rng, 0.05, 2000, 8000, 0.8, 0.014)                    # shutter
+    _ping_at(x, 0.05, 850, 0.3, 0.04)
+    _burst_at(x, rng, 0.17, 1100, 4200, 0.6, 0.028)                    # mirror slap
+    t = np.arange(n) / SR
+    whir = _fft_filter(_noise(n, rng), 680, 1350) * (0.5 + 0.5 * np.sin(2 * math.pi * 27 * t))
+    env = np.zeros(n, np.float32)
+    i0, i1 = int(0.28 * SR), int(1.05 * SR)
+    env[i0:i0 + int(0.1 * SR)] = np.linspace(0, 1, int(0.1 * SR))
+    env[i0 + int(0.1 * SR):i1 - int(0.15 * SR)] = 1.0
+    env[i1 - int(0.15 * SR):i1] = np.linspace(1, 0, int(0.15 * SR))
+    x += whir * env * 0.30                                             # motor ejecting print
+    slide = _fft_filter(_noise(n, rng), 450, 1900) * _env(n, 0.45, 1.1)
+    x += slide * np.roll(np.ones(n, np.float32), 0) * 0.0 + slide * 0.16 * (t > 0.5)
+    _burst_at(x, rng, 2.25, 1800, 6000, 0.35, 0.015)                   # print stops
+    _thump_at(x, 2.28, 240, 0.25, 0.06)
+    return x
+
+
+def final_musicbox_note(n, rng, ch):
+    x = np.zeros(n, np.float32)
+    _burst_at(x, rng, 0.0, 3000, 8000, 0.12, 0.008)                    # mechanism tick
+    notes = ((659.25, 0.55, 3.6), (830.61, 0.42, 3.1), (987.77, 0.36, 2.7),
+             (1318.5, 0.20, 2.0))
+    for j, (f, a, d) in enumerate(notes):
+        _ping_at(x, j * 0.03, f, a, d)
+        _ping_at(x, j * 0.03, f * 2, a * 0.28, d * 0.5)
+        _ping_at(x, j * 0.03, f * 3.01, a * 0.10, d * 0.32)
+    return x
+
+
+def _midi_freq(m):
+    return 440.0 * 2.0 ** ((m - 69) / 12.0)
+
+
+def pad_loop(n, rng, ch):
+    """Slow seamless pad: Cmaj9 - Am9 - Fmaj9 - G6, 8 s per chord (loop)."""
+    t = np.arange(n) / SR
+    chords = ((48, 52, 55, 59, 62), (45, 48, 52, 55, 59),
+              (41, 45, 48, 52, 55), (43, 47, 50, 53, 57))
+    seg = 8.0
+    x = np.zeros(n, np.float32)
+    for ci, chord in enumerate(chords):
+        start = ci * seg - 1.5
+        i0 = max(0, int(start * SR))
+        if i0 >= n:
+            break
+        m = min(n - i0, int((seg + 3.0) * SR))
+        tt = np.arange(m) / SR
+        env = np.minimum(1.0, tt / 2.5) * np.minimum(1.0, np.maximum(0.0, (seg + 1.5 - tt) / 2.5))
+        for midi in chord:
+            f = _midi_freq(midi) * rng.uniform(0.999, 1.001)
+            tone = np.sin(2 * math.pi * f * t[i0:i0 + m] + rng.uniform(0, 6))
+            tone += 0.35 * np.sin(2 * math.pi * f * 2 * t[i0:i0 + m])
+            tone += 0.12 * np.sin(2 * math.pi * f * 3 * t[i0:i0 + m])
+            x[i0:i0 + m] += tone * env * (0.16 if midi > 52 else 0.20)
+    x *= 0.85 + 0.15 * np.sin(2 * math.pi * 0.07 * t)
+    return x
+
+
+# --------------------------------------------------------------------------- #
 #  Registry
 # --------------------------------------------------------------------------- #
 GENERATED = [
@@ -459,6 +856,45 @@ GENERATED = [
      "Chime bar", 3.5, chime_bar, {}, False),
     ("sfx/17_asia_percussion", "29_chime_bar_high__generated-chime-bar-high.wav",
      "Chime bar, high", 3.0, chime_bar, dict(high=True), False),
+    # --- gaps from sounds/MISSING.md (folder sfx/18_missing_for_film) ---
+    ("sfx/18_missing_for_film", "41_ski_binding_click_fasten__generated-ski-bindings-fasten.wav",
+     "Ski/snowboard bindings fasten: clicks and ratchet (scene 5)", 2.2, ski_bindings, dict(fasten=True), False),
+    ("sfx/18_missing_for_film", "42_ski_binding_click_release__generated-ski-bindings-release.wav",
+     "Ski/snowboard bindings release: buckles open (scene 5)", 2.2, ski_bindings, dict(fasten=False), False),
+    ("sfx/18_missing_for_film", "43_gear_toss_on_snow__generated-gear-toss-snow.wav",
+     "Board/skis and poles tossed onto snow: clatter + thump (scene 5)", 2.0, gear_toss_snow, {}, False),
+    ("sfx/18_missing_for_film", "44_sled_snowbank_stop__generated-sled-snowbank-stop.wav",
+     "Sled crashes into snowbank and stops (scene 4)", 2.5, sled_snowbank_stop, {}, False),
+    ("sfx/18_missing_for_film", "45_gondola_door_open__generated-gondola-door-open.wav",
+     "Gondola cabin door opens: hiss + slide (scenes 3-4)", 2.2, gondola_door, dict(opening=True), False),
+    ("sfx/18_missing_for_film", "46_gondola_door_close__generated-gondola-door-close.wav",
+     "Gondola cabin door closes: slide + seal thud (scenes 3-4)", 2.2, gondola_door, dict(opening=False), False),
+    ("sfx/18_missing_for_film", "47_wood_veranda_steps__generated-wood-veranda-steps.wav",
+     "Steps on creaky wooden veranda boards (loop, scene 6)", 6.0, wood_veranda_steps, {}, True),
+    ("sfx/18_missing_for_film", "48_mug_on_wood_table__generated-mug-on-wood.wav",
+     "Ceramic mug set on wooden table, liquid slosh (scene 6 cafe)", 1.6, mug_on_wood, {}, False),
+    ("sfx/18_missing_for_film", "49_capybara_contented_snort__generated-capybara-snort.wav",
+     "Capybara contented snort and rumble (scenes 2-4)", 2.4, capybara_snort, {}, False),
+    ("sfx/18_missing_for_film", "50_pigeon_coo_close__generated-pigeon-coo-close.wav",
+     "Pigeon cooing close-up (hero pigeon)", 2.8, pigeon_coo, {}, False),
+    ("sfx/18_missing_for_film", "51_pigeon_wing_flap__generated-pigeon-wing-flap.wav",
+     "Pigeon wings flapping, takeoff/landing", 1.6, pigeon_flap, {}, False),
+    ("sfx/18_missing_for_film", "52_firecracker_pops__generated-firecracker-pops.wav",
+     "Party firecracker pops (scene 6 finale)", 3.5, firecracker_pops, {}, False),
+    ("sfx/18_missing_for_film", "53_crowd_aah__generated-crowd-aah.wav",
+     "Crowd 'aaah' of delight at the fireworks (scene 6)", 2.8, crowd_aah, {}, False),
+    ("sfx/18_missing_for_film", "54_wet_barefoot_steps__generated-wet-barefoot-steps.wav",
+     "Barefoot steps on wet deck, slaps and droplets (loop, scene 2)", 6.0, wet_barefoot_steps, {}, True),
+    ("sfx/18_missing_for_film", "55_shoji_slide_door__generated-shoji-slide.wav",
+     "Sliding shoji door of the ryokan (scene 2)", 1.8, shoji_slide, {}, False),
+    ("sfx/18_missing_for_film", "56_onsen_body_splash__generated-onsen-body-splash.wav",
+     "Body splash entering hot spring water + bubbles (scene 2)", 2.6, onsen_splash, {}, False),
+    ("sfx/18_missing_for_film", "57_polaroid_print_eject__generated-polaroid-print.wav",
+     "Instant camera: shutter, motor whir, photo prints out (scene 2)", 3.0, polaroid_print, {}, False),
+    ("sfx/18_missing_for_film", "58_final_musicbox_note__generated-final-musicbox-note.wav",
+     "Quiet final music-box chord with natural decay (scene 6 end)", 6.0, final_musicbox_note, {}, False),
+    ("music/03_cablecar", "90_cablecar_pad_loop__generated-pad-loop.wav",
+     "Seamless calm pad loop for the cable car scene (loop)", 32.0, pad_loop, {}, True),
 ]
 
 
@@ -471,7 +907,8 @@ def generate_all(verbose=True):
         size = _write(path, data)
         real_dur = data.shape[0] / SR
         records.append(dict(
-            kind="ambience" if folder.startswith("ambience/") else "sfx",
+            kind=("music" if folder.startswith("music/")
+                  else "ambience" if folder.startswith("ambience/") else "sfx"),
             folder=folder, index=i, title=title, file=fname,
             path=path.relative_to(ROOT).as_posix(),
             page="project-generated", url="", source="Generated",

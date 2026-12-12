@@ -47,11 +47,11 @@ GENERATED_LICENSE = "CC0 1.0 (generated for this project)"
 MUSIC = {
     "01_china_street": [863, 1065, 502, 40, 653, 87, 979, 944],
     "02_onsen": [114, 148, 139, 441, 669, 506, 601, 147],
-    "03_cablecar": [184, 31, 543, 587, 606, 743, 79, 607],
+    "03_cablecar": [184, 31, 543, 587, 606, 743, 79, 607, 27, 443],
     "04_sledding": [5, 2, 9, 3, 1072, 897, 862, 675],
     "05_ski_descent": [51, 78, 49, 48, 706, 680, 676, 470, 623, 777, 1091, 80],
     "06_market_cafe": [691, 912, 511, 533, 866, 916, 93, 981, 534],
-    "07_credits": [839, 599, 22, 1076, 724, 964, 1073],
+    "07_credits": [839, 599, 22, 1076, 724, 964, 1073, 546],
 }
 
 # Long background beds, grouped by environment.
@@ -107,6 +107,9 @@ MIX_SFX = {
     "16_birds_animals": [17, 1212, 2432, 2433, 2472, 1268, 62, 74, 73, 1769, 93, 1782,
                          27, 23, 67, 70, 20, 2466, 2467, 1235, 1239, 1241, 2392, 54, 60,
                          1775, 1776, 2485, 1751, 1744, 1741, 76, 85, 83, 77, 45, 86, 96, 1780],
+    # Sounds found for the gaps listed in sounds/MISSING.md (recorded ones;
+    # synthesized counterparts with matching names live in the same folder).
+    "18_missing_for_film": [2364, 1815, 182, 200, 176, 178, 339, 3141, 1304, 1198, 1137, 743],
 }
 
 
@@ -408,6 +411,7 @@ SFX_LABEL = {
     "15_impacts_foley": "Удары, падения, ткань, молнии, фoley",
     "16_birds_animals": "Птицы, голуби, кошки, лес",
     "17_asia_percussion": "Тайко, гонги, азиатская перкуссия",
+    "18_missing_for_film": "Недостающие звуки под конкретные кадры фильма (см. MISSING.md)",
 }
 
 

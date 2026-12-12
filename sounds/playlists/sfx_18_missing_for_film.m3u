@@ -1,0 +1,61 @@
+#EXTM3U
+#EXTINF:1,Hard pop click
+../sfx/18_missing_for_film/01_hard_pop_click__mixkit-2364.wav
+#EXTINF:1,Pots clank hard
+../sfx/18_missing_for_film/02_pots_clank_hard__mixkit-1815.wav
+#EXTINF:3,Lightweight sliding door close
+../sfx/18_missing_for_film/03_lightweight_sliding_door_close__mixkit-182.wav
+#EXTINF:3,Industrial metal sliding door
+../sfx/18_missing_for_film/04_industrial_metal_sliding_door__mixkit-200.wav
+#EXTINF:1,Short creaking floorboard
+../sfx/18_missing_for_film/05_short_creaking_floorboard__mixkit-176.wav
+#EXTINF:1,Slow creaking floorboard
+../sfx/18_missing_for_film/06_slow_creaking_floorboard__mixkit-178.wav
+#EXTINF:1,Slow creaky wooden floorboard
+../sfx/18_missing_for_film/07_slow_creaky_wooden_floorboard__mixkit-339.wav
+#EXTINF:2,Small wood plank pile drop
+../sfx/18_missing_for_film/08_small_wood_plank_pile_drop__mixkit-3141.wav
+#EXTINF:2,Jumping into water
+../sfx/18_missing_for_film/09_jumping_into_water__mixkit-1304.wav
+#EXTINF:2,Sea water splash
+../sfx/18_missing_for_film/10_sea_water_splash__mixkit-1198.wav
+#EXTINF:0,Old camera shutter click
+../sfx/18_missing_for_film/11_old_camera_shutter_click__mixkit-1137.wav
+#EXTINF:2,Cartoon giggle
+../sfx/18_missing_for_film/12_cartoon_giggle__mixkit-743.wav
+#EXTINF:2,Ski/snowboard bindings fasten: clicks and ratchet (scene 5)
+../sfx/18_missing_for_film/41_ski_binding_click_fasten__generated-ski-bindings-fasten.wav
+#EXTINF:2,Ski/snowboard bindings release: buckles open (scene 5)
+../sfx/18_missing_for_film/42_ski_binding_click_release__generated-ski-bindings-release.wav
+#EXTINF:2,Board/skis and poles tossed onto snow: clatter + thump (scene 5)
+../sfx/18_missing_for_film/43_gear_toss_on_snow__generated-gear-toss-snow.wav
+#EXTINF:2,Sled crashes into snowbank and stops (scene 4)
+../sfx/18_missing_for_film/44_sled_snowbank_stop__generated-sled-snowbank-stop.wav
+#EXTINF:2,Gondola cabin door opens: hiss + slide (scenes 3-4)
+../sfx/18_missing_for_film/45_gondola_door_open__generated-gondola-door-open.wav
+#EXTINF:2,Gondola cabin door closes: slide + seal thud (scenes 3-4)
+../sfx/18_missing_for_film/46_gondola_door_close__generated-gondola-door-close.wav
+#EXTINF:6,Steps on creaky wooden veranda boards (loop, scene 6)
+../sfx/18_missing_for_film/47_wood_veranda_steps__generated-wood-veranda-steps.wav
+#EXTINF:2,Ceramic mug set on wooden table, liquid slosh (scene 6 cafe)
+../sfx/18_missing_for_film/48_mug_on_wood_table__generated-mug-on-wood.wav
+#EXTINF:2,Capybara contented snort and rumble (scenes 2-4)
+../sfx/18_missing_for_film/49_capybara_contented_snort__generated-capybara-snort.wav
+#EXTINF:3,Pigeon cooing close-up (hero pigeon)
+../sfx/18_missing_for_film/50_pigeon_coo_close__generated-pigeon-coo-close.wav
+#EXTINF:2,Pigeon wings flapping, takeoff/landing
+../sfx/18_missing_for_film/51_pigeon_wing_flap__generated-pigeon-wing-flap.wav
+#EXTINF:4,Party firecracker pops (scene 6 finale)
+../sfx/18_missing_for_film/52_firecracker_pops__generated-firecracker-pops.wav
+#EXTINF:3,Crowd 'aaah' of delight at the fireworks (scene 6)
+../sfx/18_missing_for_film/53_crowd_aah__generated-crowd-aah.wav
+#EXTINF:6,Barefoot steps on wet deck, slaps and droplets (loop, scene 2)
+../sfx/18_missing_for_film/54_wet_barefoot_steps__generated-wet-barefoot-steps.wav
+#EXTINF:2,Sliding shoji door of the ryokan (scene 2)
+../sfx/18_missing_for_film/55_shoji_slide_door__generated-shoji-slide.wav
+#EXTINF:3,Body splash entering hot spring water + bubbles (scene 2)
+../sfx/18_missing_for_film/56_onsen_body_splash__generated-onsen-body-splash.wav
+#EXTINF:3,Instant camera: shutter, motor whir, photo prints out (scene 2)
+../sfx/18_missing_for_film/57_polaroid_print_eject__generated-polaroid-print.wav
+#EXTINF:6,Quiet final music-box chord with natural decay (scene 6 end)
+../sfx/18_missing_for_film/58_final_musicbox_note__generated-final-musicbox-note.wav

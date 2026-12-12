@@ -1,6 +1,6 @@
 # Звуковая библиотека зимнего фильма
 
-Подборка из **525** звуков для шести сцен фильма и титров. Общий объём — около **1596.1 MB**. Музыка, эмбиент и эффекты разложены по отдельным папкам, чтобы каждый звук можно было быстро найти и поставить в нужную сцену.
+Подборка из **559** звуков для шести сцен фильма и титров. Общий объём — около **1624.4 MB**. Музыка, эмбиент и эффекты разложены по отдельным папкам, чтобы каждый звук можно было быстро найти и поставить в нужную сцену.
 
 ## Структура
 
@@ -31,11 +31,11 @@ sounds/
 |---|---|---:|
 | `music/01_china_street` | Сцена 01 — зимняя китайская улица | 8 |
 | `music/02_onsen` | Сцена 02 — японский онсэн | 8 |
-| `music/03_cablecar` | Сцена 03 — канатная дорога / кресельный подъёмник | 8 |
+| `music/03_cablecar` | Сцена 03 — канатная дорога / кресельный подъёмник | 11 |
 | `music/04_sledding` | Сцена 04 — катание на санях | 8 |
 | `music/05_ski_descent` | Сцена 05 — спуск на лыжах / сноуборде | 12 |
 | `music/06_market_cafe` | Сцена 06 — рождественский рынок и кафе | 9 |
-| `music/07_credits` | Титры | 7 |
+| `music/07_credits` | Титры | 8 |
 | `ambience/01_city_night` | Ночной город, улица, прохожие | 9 |
 | `ambience/02_onsen_water` | Онсэн: вода, пузыри, пар, лес | 8 |
 | `ambience/03_mountain_forest` | Горы, ветер, лес, птицы | 11 |
@@ -58,6 +58,7 @@ sounds/
 | `sfx/15_impacts_foley` | Удары, падения, ткань, молнии, фoley | 30 |
 | `sfx/16_birds_animals` | Птицы, голуби, кошки, лес | 39 |
 | `sfx/17_asia_percussion` | Тайко, гонги, азиатская перкуссия | 14 |
+| `sfx/18_missing_for_film` | Недостающие звуки под конкретные кадры фильма (см. MISSING.md) | 30 |
 
 ## Музыка по сценам
 
@@ -93,6 +94,9 @@ sounds/
 - `06_holiday_01__mixkit-743.mp3` — Holiday 01 (105.4 с)
 - `07_the_journey__mixkit-79.mp3` — The Journey (108.2 с)
 - `08_forest_walk__mixkit-607.mp3` — Forest Walk (174.3 с)
+- `09_serene_moments__mixkit-27.mp3` — Serene Moments (118.5 с)
+- `10_serene_view__mixkit-443.mp3` — Serene View (114.0 с)
+- `90_cablecar_pad_loop__generated-pad-loop.wav` — Seamless calm pad loop for the cable car scene (loop) (32.0 с)
 
 **Сцена 04 — катание на санях**
 
@@ -141,6 +145,7 @@ sounds/
 - `05_placeit_world_01__mixkit-724.mp3` — PlaceIt World 01 (96.0 с)
 - `06_look_at_the_bright_side__mixkit-964.mp3` — Look At The Bright Side (86.8 с)
 - `07_our_journey__mixkit-1073.mp3` — Our Journey (163.5 с)
+- `08_the_farewell__mixkit-546.mp3` — The Farewell (104.0 с)
 
 ## Источники и лицензии
 

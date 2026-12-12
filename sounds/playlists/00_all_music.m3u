@@ -47,6 +47,12 @@
 ../music/03_cablecar/07_the_journey__mixkit-79.mp3
 #EXTINF:174,Forest Walk
 ../music/03_cablecar/08_forest_walk__mixkit-607.mp3
+#EXTINF:118,Serene Moments
+../music/03_cablecar/09_serene_moments__mixkit-27.mp3
+#EXTINF:114,Serene View
+../music/03_cablecar/10_serene_view__mixkit-443.mp3
+#EXTINF:32,Seamless calm pad loop for the cable car scene (loop)
+../music/03_cablecar/90_cablecar_pad_loop__generated-pad-loop.wav
 #EXTINF:148,Feeling Happy
 ../music/04_sledding/01_feeling_happy__mixkit-5.mp3
 #EXTINF:114,Comical
@@ -119,3 +125,5 @@
 ../music/07_credits/06_look_at_the_bright_side__mixkit-964.mp3
 #EXTINF:163,Our Journey
 ../music/07_credits/07_our_journey__mixkit-1073.mp3
+#EXTINF:104,The Farewell
+../music/07_credits/08_the_farewell__mixkit-546.mp3
