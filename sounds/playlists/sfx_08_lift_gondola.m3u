@@ -1,0 +1,31 @@
+#EXTM3U
+#EXTINF:50,Industrial machine hum
+../sfx/08_lift_gondola/01_industrial_machine_hum__mixkit-2504.wav
+#EXTINF:88,Low drone engine hum
+../sfx/08_lift_gondola/02_low_drone_engine_hum__mixkit-2745.wav
+#EXTINF:7,Engine slow spinning whoosh
+../sfx/08_lift_gondola/03_engine_slow_spinning_whoosh__mixkit-2650.wav
+#EXTINF:5,Elevator announcement bells
+../sfx/08_lift_gondola/04_elevator_announcement_bells__mixkit-112.wav
+#EXTINF:2,Hydraulic bus door
+../sfx/08_lift_gondola/05_hydraulic_bus_door__mixkit-2709.wav
+#EXTINF:3,Metallic door sliding
+../sfx/08_lift_gondola/06_metallic_door_sliding__mixkit-1534.wav
+#EXTINF:8,Futuristic machine starting
+../sfx/08_lift_gondola/07_futuristic_machine_starting__mixkit-2689.wav
+#EXTINF:1,Metal tank gear shift
+../sfx/08_lift_gondola/08_metal_tank_gear_shift__mixkit-2757.wav
+#EXTINF:5,Vibrating wind passing by
+../sfx/08_lift_gondola/09_vibrating_wind_passing_by__mixkit-2705.wav
+#EXTINF:4,Sci fi alien space metallic machines
+../sfx/08_lift_gondola/10_sci_fi_alien_space_metallic_machines__mixkit-2691.wav
+#EXTINF:2,Metal tank door closing
+../sfx/08_lift_gondola/11_metal_tank_door_closing__mixkit-2754.wav
+#EXTINF:8,Chairlift motor and sheaves (loop)
+../sfx/08_lift_gondola/01_chairlift_hum__generated-chairlift-hum.wav
+#EXTINF:8,Gondola cable hum, deep (loop)
+../sfx/08_lift_gondola/02_gondola_hum__generated-gondola-hum.wav
+#EXTINF:1,Lift cable clunk
+../sfx/08_lift_gondola/03_lift_cable_clunk__generated-lift-cable-clunk.wav
+#EXTINF:4,Cable vibration (loop)
+../sfx/08_lift_gondola/04_cable_vibration__generated-cable-vibration.wav

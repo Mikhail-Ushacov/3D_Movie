@@ -1,0 +1,53 @@
+#EXTM3U
+#EXTINF:3,Creaky door open
+../sfx/05_doors/01_creaky_door_open__mixkit-195.wav
+#EXTINF:2,Creaky closing wood door
+../sfx/05_doors/02_creaky_closing_wood_door__mixkit-189.wav
+#EXTINF:0,Door hard shut
+../sfx/05_doors/03_door_hard_shut__mixkit-196.wav
+#EXTINF:2,Slamming a door
+../sfx/05_doors/04_slamming_a_door__mixkit-194.wav
+#EXTINF:4,Locking a shop door with keys
+../sfx/05_doors/05_locking_a_shop_door_with_keys__mixkit-202.wav
+#EXTINF:3,Wooden long sliding door
+../sfx/05_doors/06_wooden_long_sliding_door__mixkit-191.wav
+#EXTINF:3,Wooden sliding door
+../sfx/05_doors/07_wooden_sliding_door__mixkit-188.wav
+#EXTINF:1,Heavy sliding door
+../sfx/05_doors/08_heavy_sliding_door__mixkit-1523.wav
+#EXTINF:6,Creaking door open and close
+../sfx/05_doors/09_creaking_door_open_and_close__mixkit-199.wav
+#EXTINF:1,Wooden floorboard creak
+../sfx/05_doors/10_wooden_floorboard_creak__mixkit-337.wav
+#EXTINF:1,Knocking on a thick wooden door
+../sfx/05_doors/11_knocking_on_a_thick_wooden_door__mixkit-197.wav
+#EXTINF:4,Scary wooden door opening
+../sfx/05_doors/12_scary_wooden_door_opening__mixkit-190.wav
+#EXTINF:3,Door key in door lock
+../sfx/05_doors/13_door_key_in_door_lock__mixkit-2842.wav
+#EXTINF:5,Old medieval door lock
+../sfx/05_doors/14_old_medieval_door_lock__mixkit-187.wav
+#EXTINF:3,Old church door open
+../sfx/05_doors/15_old_church_door_open__mixkit-193.wav
+#EXTINF:1,Cabinet door closing
+../sfx/05_doors/16_cabinet_door_closing__mixkit-192.wav
+#EXTINF:2,Cupboard soft sliding door
+../sfx/05_doors/17_cupboard_soft_sliding_door__mixkit-1908.wav
+#EXTINF:1,Automatic door shut
+../sfx/05_doors/18_automatic_door_shut__mixkit-204.wav
+#EXTINF:3,Cupboard sliding door
+../sfx/05_doors/19_cupboard_sliding_door__mixkit-1902.wav
+#EXTINF:1,Gear lock sound
+../sfx/05_doors/20_gear_lock_sound__mixkit-2856.wav
+#EXTINF:2,Store door bell ring
+../sfx/05_doors/21_store_door_bell_ring__mixkit-934.wav
+#EXTINF:2,Wooden store door bell ring
+../sfx/05_doors/22_wooden_store_door_bell_ring__mixkit-936.wav
+#EXTINF:2,Store bell ring
+../sfx/05_doors/23_store_bell_ring__mixkit-935.wav
+#EXTINF:1,Service bell
+../sfx/05_doors/24_service_bell__mixkit-931.wav
+#EXTINF:2,Doorbell single press
+../sfx/05_doors/25_doorbell_single_press__mixkit-333.wav
+#EXTINF:3,Doorbell double quick press
+../sfx/05_doors/26_doorbell_double_quick_press__mixkit-335.wav

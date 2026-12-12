@@ -1,0 +1,25 @@
+#EXTM3U
+#EXTINF:0,Camera shutter click
+../sfx/07_camera/01_camera_shutter_click__mixkit-1133.wav
+#EXTINF:1,Camera shutter hard click
+../sfx/07_camera/02_camera_shutter_hard_click__mixkit-1430.wav
+#EXTINF:1,Vintage camera shutter
+../sfx/07_camera/03_vintage_camera_shutter__mixkit-1438.wav
+#EXTINF:2,Camera digital shutter
+../sfx/07_camera/04_camera_digital_shutter__mixkit-1432.wav
+#EXTINF:1,Classic camera click
+../sfx/07_camera/05_classic_camera_click__mixkit-1440.wav
+#EXTINF:10,Camera lens autofocus
+../sfx/07_camera/06_camera_lens_autofocus__mixkit-1437.wav
+#EXTINF:1,Camera lens shutter
+../sfx/07_camera/07_camera_lens_shutter__mixkit-1433.wav
+#EXTINF:1,Camera long shutter
+../sfx/07_camera/08_camera_long_shutter__mixkit-1431.wav
+#EXTINF:0,Nikon camera shutter
+../sfx/07_camera/09_nikon_camera_shutter__mixkit-1434.wav
+#EXTINF:4,Camera auto focus
+../sfx/07_camera/10_camera_auto_focus__mixkit-1436.wav
+#EXTINF:1,Camera closing lens
+../sfx/07_camera/11_camera_closing_lens__mixkit-1439.wav
+#EXTINF:16,Reporters crowd and camera flashes
+../sfx/07_camera/12_reporters_crowd_and_camera_flashes__mixkit-432.wav

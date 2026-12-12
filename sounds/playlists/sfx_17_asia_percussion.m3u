@@ -1,0 +1,29 @@
+#EXTM3U
+#EXTINF:6,Taiko drum roll
+../sfx/17_asia_percussion/16_taiko_roll__generated-taiko-roll.wav
+#EXTINF:6,Gong swell
+../sfx/17_asia_percussion/17_gong_swell__generated-gong-swell.wav
+#EXTINF:2,Taiko hit, low
+../sfx/17_asia_percussion/18_taiko_hit_low__generated-taiko-hit-low.wav
+#EXTINF:2,Taiko hit, high
+../sfx/17_asia_percussion/19_taiko_hit_high__generated-taiko-hit-high.wav
+#EXTINF:2,Taiko hit, soft
+../sfx/17_asia_percussion/20_taiko_hit_soft__generated-taiko-hit-soft.wav
+#EXTINF:2,Taiko double hit
+../sfx/17_asia_percussion/21_taiko_double_hit__generated-taiko-double-hit.wav
+#EXTINF:5,Gong hit
+../sfx/17_asia_percussion/22_gong_hit__generated-gong-hit.wav
+#EXTINF:6,Gong hit, deep
+../sfx/17_asia_percussion/23_gong_deep__generated-gong-deep.wav
+#EXTINF:1,Woodblock
+../sfx/17_asia_percussion/24_woodblock__generated-woodblock.wav
+#EXTINF:0,Woodblock, high
+../sfx/17_asia_percussion/25_woodblock_high__generated-woodblock-high.wav
+#EXTINF:1,Bamboo hit
+../sfx/17_asia_percussion/26_bamboo_hit__generated-bamboo-hit.wav
+#EXTINF:1,Bamboo hit, hollow
+../sfx/17_asia_percussion/27_bamboo_hollow__generated-bamboo-hollow.wav
+#EXTINF:4,Chime bar
+../sfx/17_asia_percussion/28_chime_bar__generated-chime-bar.wav
+#EXTINF:3,Chime bar, high
+../sfx/17_asia_percussion/29_chime_bar_high__generated-chime-bar-high.wav

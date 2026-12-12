@@ -1,0 +1,37 @@
+#EXTM3U
+#EXTINF:7,Skateboard sliding in the park
+../sfx/09_sled_ski/01_skateboard_sliding_in_the_park__mixkit-2101.wav
+#EXTINF:3,Skateboard indoors
+../sfx/09_sled_ski/02_skateboard_indoors__mixkit-2094.wav
+#EXTINF:4,Speeding swoosh
+../sfx/09_sled_ski/03_speeding_swoosh__mixkit-1484.wav
+#EXTINF:4,Long sweeping air swoosh
+../sfx/09_sled_ski/04_long_sweeping_air_swoosh__mixkit-167.wav
+#EXTINF:2,Flying fast swoosh
+../sfx/09_sled_ski/05_flying_fast_swoosh__mixkit-1469.wav
+#EXTINF:1,Body impact falling into the sand
+../sfx/09_sled_ski/06_body_impact_falling_into_the_sand__mixkit-2498.wav
+#EXTINF:1,Fall on foam splash
+../sfx/09_sled_ski/07_fall_on_foam_splash__mixkit-754.wav
+#EXTINF:1,Gravel stones small avalanche
+../sfx/09_sled_ski/08_gravel_stones_small_avalanche__mixkit-1273.wav
+#EXTINF:11,Rocket landing whoosh
+../sfx/09_sled_ski/09_rocket_landing_whoosh__mixkit-1721.wav
+#EXTINF:6,Sled runners on soft snow (loop)
+../sfx/09_sled_ski/01_sled_runners_soft__generated-sled-runner-soft.wav
+#EXTINF:6,Sled runners at speed (loop)
+../sfx/09_sled_ski/02_sled_runners_fast__generated-sled-runner-fast.wav
+#EXTINF:5,Sled runners on icy crust (loop)
+../sfx/09_sled_ski/03_sled_runners_ice__generated-sled-runner-ice.wav
+#EXTINF:6,Ski carving, soft snow (loop)
+../sfx/09_sled_ski/04_ski_carve_soft__generated-ski-carve-soft.wav
+#EXTINF:6,Ski carving, hard packed snow (loop)
+../sfx/09_sled_ski/05_ski_carve_hard__generated-ski-carve-hard.wav
+#EXTINF:2,Ski edge scrape
+../sfx/09_sled_ski/06_ski_edge_scrape__generated-ski-edge-scrape.wav
+#EXTINF:1,Short snow spray
+../sfx/09_sled_ski/07_snow_spray_short__generated-snow-spray-short.wav
+#EXTINF:3,Long snow spray / powder cloud
+../sfx/09_sled_ski/08_snow_spray_long__generated-snow-spray-long.wav
+#EXTINF:6,Crunchy footsteps in snow (loop)
+../sfx/09_sled_ski/09_snow_crunch_steps__generated-snow-crunch-steps.wav

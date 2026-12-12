@@ -1,0 +1,33 @@
+#EXTM3U
+#EXTINF:13,Winter wind loop
+../sfx/01_snow_wind/01_winter_wind_loop__mixkit-1175.wav
+#EXTINF:3,Storm wind
+../sfx/01_snow_wind/02_storm_wind__mixkit-2411.wav
+#EXTINF:3,Dark storm wind
+../sfx/01_snow_wind/03_dark_storm_wind__mixkit-2413.wav
+#EXTINF:6,Swoosh wind passing
+../sfx/01_snow_wind/04_swoosh_wind_passing__mixkit-1167.wav
+#EXTINF:3,Transition windy swoosh
+../sfx/01_snow_wind/05_transition_windy_swoosh__mixkit-1474.wav
+#EXTINF:1,Cinematic wind swoosh
+../sfx/01_snow_wind/06_cinematic_wind_swoosh__mixkit-1471.wav
+#EXTINF:1,Short wind swoosh
+../sfx/01_snow_wind/07_short_wind_swoosh__mixkit-1461.wav
+#EXTINF:29,Abstract wind howl interior
+../sfx/01_snow_wind/08_abstract_wind_howl_interior__mixkit-1275.wav
+#EXTINF:12,Scary graveyard wind
+../sfx/01_snow_wind/09_scary_graveyard_wind__mixkit-1157.wav
+#EXTINF:55,Scary wind
+../sfx/01_snow_wind/10_scary_wind__mixkit-1162.wav
+#EXTINF:26,Wind cold interior
+../sfx/01_snow_wind/11_wind_cold_interior__mixkit-1172.wav
+#EXTINF:14,Strong wild wind in a storm
+../sfx/01_snow_wind/12_strong_wild_wind_in_a_storm__mixkit-2407.wav
+#EXTINF:12,Storm vortex
+../sfx/01_snow_wind/13_storm_vortex__mixkit-2410.wav
+#EXTINF:2,Snow impact, soft landing
+../sfx/01_snow_wind/09_snow_impact_soft__generated-snow-impact-soft.wav
+#EXTINF:1,Snow impact, hard landing
+../sfx/01_snow_wind/10_snow_impact_hard__generated-snow-impact-hard.wav
+#EXTINF:1,Ice crust crack
+../sfx/01_snow_wind/11_ice_crack__generated-ice-crack.wav
