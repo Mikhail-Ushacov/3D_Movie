@@ -605,6 +605,34 @@ def _fcurves_of(idblock):
     return out
 
 
+def remove_fcurves(idblock, pred):
+    """Delete every fcurve of idblock whose data_path satisfies pred (legacy and layered actions).
+    Used to drop stale sequencer keys (strip volume / color_multiply) before the master is rebuilt."""
+    ad = getattr(idblock, "animation_data", None)
+    if ad is None or ad.action is None:
+        return 0
+    act = ad.action
+    n = 0
+    if hasattr(act, "fcurves"):
+        for fc in [f for f in act.fcurves if pred(f.data_path)]:
+            act.fcurves.remove(fc)
+            n += 1
+        return n
+    slot = getattr(ad, "action_slot", None)
+    for layer in act.layers:
+        for strip in layer.strips:
+            try:
+                cb = strip.channelbag(slot) if slot is not None else None
+            except Exception:
+                cb = None
+            if cb is None:
+                continue
+            for fc in [f for f in cb.fcurves if pred(f.data_path)]:
+                cb.fcurves.remove(fc)
+                n += 1
+    return n
+
+
 def flush_interp():
     groups = {}
     for owner, path, frame, interp in _interp_records:

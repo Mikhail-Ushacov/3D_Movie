@@ -89,13 +89,25 @@ def build_entire_winter_film(only=None):
     for i, (name, fn) in enumerate(BUILDERS, start=1):
         if only and i not in only:
             continue
-        print(f"[{i + 1}] Building {name}  ({timing.SCENE_FRAMES[name]} frames / {timing.SCENE_SECONDS[name]} s)...")
-        built.append(fn(hero_lib))
+        print(f"[{i + 1}] Building {name}  ({timing.SCENE_FRAMES[name]} frames / {timing.SCENE_FRAMES[name] // timing.FPS} s)...")
+        sc_built = fn(hero_lib)
+        built.append(sc_built)
+        try:
+            from core import wf_state
+            wf_state.store_events(sc_built, timing.EVENTS)
+        except Exception as exc:
+            print("[wf_state events]", repr(exc))
 
     print("[8] Assembling master movie + audio...")
     master = build_master_film_scene()
     enable_live_scene_auto_switch()
     set_active_scene(master)
+    try:
+        from core import wf_state
+        wf_state.record(master, script_dir, None if not only else
+                        {"shared", "audio", "master"} | {n for i, (n, _) in enumerate(BUILDERS, 1) if i in only})
+    except Exception as exc:
+        print("[wf_state hashes]", repr(exc))
 
     if temp_scene and temp_scene.name in bpy.data.scenes and built:
         bpy.context.window.scene = built[0]

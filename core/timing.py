@@ -26,6 +26,7 @@ SCENE_SECONDS = {
     "06_Market_Cafe": 90,
 }
 SCENE_FRAMES = {k: v * FPS for k, v in SCENE_SECONDS.items()}
+SCENE_FRAMES["06_Market_Cafe"] = 1990      # the film ends on frame 1990 of scene 6 (no fly-away shot)
 # frames added in FRONT of story frame 1 (story frames <= 0 are the prologue)
 SCENE_INTRO = {
     "01_China_Street": 1152,
@@ -41,9 +42,11 @@ TRANSITION = {
     "02_Onsen_Courtyard": 36,
     "03_CableCar": 36,
     "04_Sledding": 30,
-    "05_SkiDescent": 36,
+    "05_SkiDescent": 0,          # scene 5 -> 6 is a dip to black (TRANSITION_KIND), not an overlap
     "06_Market_Cafe": 0,
 }
+# dip to black between scenes: name -> (kind, frames fading out at the end of that scene, frames fading in at the start of the next)
+TRANSITION_KIND = {"05_SkiDescent": ("black", 20, 20)}
 TOTAL_FRAMES = sum(SCENE_FRAMES.values()) - sum(TRANSITION.values())
 
 _offset = 0

@@ -295,7 +295,7 @@ def _music(total_s, rng):
     buf = np.zeros((int(total_s * SR) + 4 * SR, 2), np.float32)
     for sname in timing.SCENES_ORDER:
         t0 = (timing.master_start(sname) - 1) / 24.0
-        dur = timing.SCENE_SECONDS[sname]
+        dur = timing.SCENE_FRAMES[sname] / float(timing.FPS)
         m = _MOOD[sname]
         bar = 4 * 60.0 / _BPM[sname]
         nbars = int(math.ceil(dur / bar))
@@ -484,7 +484,7 @@ def _ambience(buf, rng):
     """Per-scene background beds: birds, bubbling spring, crackling fire."""
     for sname in timing.SCENES_ORDER:
         t0 = (timing.master_start(sname) - 1) / 24.0
-        dur = timing.SCENE_SECONDS[sname]
+        dur = timing.SCENE_FRAMES[sname] / float(timing.FPS)
         if sname in ("01_China_Street", "02_Onsen_Courtyard"):
             for _ in range(int(dur / 3.2)):
                 f0 = rng.uniform(2800, 4600)
@@ -521,19 +521,21 @@ def _duck(music, sfx):
     return music * gx[:, None]
 
 
-def synthesize_mix(total_s, out_path, skip_kinds=(), with_music=True, seed=7):
+def synthesize_mix(total_s, out_path, skip_kinds=(), with_music=True, seed=7, with_ambience=True,
+                   wind_scale=1.0):
     rng = np.random.default_rng(seed)
     n = int(total_s * SR)
     sfx = np.zeros((n + 6 * SR, 2), np.float32)
     _place_sfx(sfx, rng, set(skip_kinds))
-    _ambience(sfx, rng)
+    if with_ambience:
+        _ambience(sfx, rng)
     sfx = sfx[:n]
     wind = _wind(total_s, rng)
     st5 = (timing.master_start("05_SkiDescent") - 1) / 24.0
     wind_gain = np.interp(np.arange(n) / SR,
                           [0, 60, 300, 420, st5, st5 + 40, st5 + 220, total_s - 90, total_s],
                           [0.5, 0.55, 0.8, 0.9, 0.9, 1.25, 0.9, 0.35, 0.3]).astype(np.float32)
-    bed = np.stack([wind * wind_gain, wind[::-1] * wind_gain], axis=1) * 0.55
+    bed = np.stack([wind * wind_gain, wind[::-1] * wind_gain], axis=1) * 0.55 * wind_scale
     dry = sfx + bed
     mix = dry.copy()
     if with_music:
@@ -557,16 +559,104 @@ def synthesize_mix(total_s, out_path, skip_kinds=(), with_music=True, seed=7):
     return float(np.max(np.abs(mix)))
 
 
+def find_sound(spec):
+    """'music/01_china_street/01' -> absolute path of the file whose name starts with 01 in that
+    folder; a bare name ('Silent Night - Instrumental') is a file directly in sounds/."""
+    base = os.path.join(_root(), "sounds")
+    folder, _, pref = spec.rpartition("/")
+    d = os.path.join(base, *folder.split("/")) if folder else base
+    if not os.path.isdir(d):
+        return None
+    for fn in sorted(os.listdir(d)):
+        b, ext = os.path.splitext(fn)
+        if ext.lower() in _CUSTOM_EXT and (b.startswith(pref + "_") or b == pref or
+                                           (len(pref) == 2 and b[:3] == pref + "_")):
+            return os.path.join(d, fn)
+    return None
+
+
+_SPECS = []        # every sound strip laid on the master: copied into each scene by add_preview_audio()
+
+
+def _strip_collection(scene):
+    if not scene.sequence_editor:
+        scene.sequence_editor_create()
+    se = scene.sequence_editor
+    return se.strips if hasattr(se, "strips") else se.sequences
+
+
+def add_preview_audio():
+    """Copy the sound strips of the master into the sequencer of every scene 01..06 (shifted to the scene's own
+    timeline), so the sound is also heard when a single scene is played in Blender.  Sound-only sequencers do not
+    replace the 3D render of a scene."""
+    from core.compat import remove_fcurves
+    n_total = 0
+    for sname in timing.SCENES_ORDER:
+        sc = bpy.data.scenes.get(sname)
+        if sc is None:
+            continue
+        coll = _strip_collection(sc)
+        for st in [q for q in coll if q.type == 'SOUND']:
+            coll.remove(st)
+        remove_fcurves(sc, lambda p: "sequence_editor" in p and p.endswith(".volume"))
+        a = timing.master_start(sname)
+        b = a + timing.SCENE_FRAMES[sname]
+        shift = a - 1
+        for sp in _SPECS:
+            f0, f1 = sp["frame"], sp["frame"] + sp["dur"]
+            if f1 <= a or f0 >= b:
+                continue
+            st = coll.new_sound(name=sp["name"][:60], filepath=sp["path"], channel=sp["ch"], frame_start=f0 - shift)
+            try:
+                st.frame_final_duration = max(1, min(sp["dur"], st.frame_final_duration))
+            except Exception:
+                pass
+            if sp["keys"]:
+                for fr, v in sp["keys"]:
+                    st.volume = v
+                    st.keyframe_insert("volume", frame=fr - shift)
+            else:
+                st.volume = sp["vol"]
+            n_total += 1
+    print(f"[audio] preview strips copied into the scenes: {n_total}")
+
+
 def build_soundtrack(master_scene):
-    """Render the synth mix to sounds/generated/ and lay it (plus any custom files) on the VSE."""
-    total_s = timing.TOTAL_FRAMES / float(timing.FPS)
+    """Lay real music / ambience / sfx files (core/sound_map.py) on the master VSE; whatever has
+    no real file (and the wind bed) is synthesized to sounds/generated/winter_film_mix.wav."""
+    from core import sound_map as sm
+    fps = float(timing.FPS)
+    total = timing.TOTAL_FRAMES
+    total_s = total / fps
     custom_music = _find_custom("music")
     kinds = sorted({e["kind"] for e in timing.EVENTS})
     custom_sfx = {k: _find_custom("sfx_" + k) for k in kinds}
     custom_sfx = {k: v for k, v in custom_sfx.items() if v}
+    real = {}
+    for k, (spec, vol) in sm.SFX.items():
+        if k in custom_sfx:
+            continue
+        p = find_sound(spec)
+        if p:
+            real[k] = (p, vol)
+    music_items = []
+    if custom_music is None:
+        for (sc, spec, st, ln, vol, fi, fo) in sm.MUSIC:
+            p = find_sound(spec)
+            if p:
+                music_items.append((sc, p, st, ln, vol, fi, fo))
+            else:
+                print("[audio] music not found:", spec)
+    amb_items = []
+    for (sc, spec, st, en, vol) in sm.AMBIENCE:
+        p = find_sound(spec)
+        if p:
+            amb_items.append((sc, p, st, en, vol))
     out = os.path.join(_root(), "sounds", "generated", "winter_film_mix.wav")
-    peak = synthesize_mix(total_s, out, skip_kinds=custom_sfx.keys(), with_music=custom_music is None)
-    print(f"[audio] synthesized {total_s:.0f}s stereo mix, peak {peak:.3f}, events {len(timing.EVENTS)}")
+    skip = set(custom_sfx) | set(real)
+    peak = synthesize_mix(total_s, out, skip_kinds=skip, with_music=(custom_music is None and not music_items),
+                          with_ambience=not amb_items, wind_scale=0.5 if amb_items else 1.0)
+    print(f"[audio] synthesized {total_s:.0f}s mix (rest), peak {peak:.3f}; real sfx kinds: {sorted(real)}")
 
     if not master_scene.sequence_editor:
         master_scene.sequence_editor_create()
@@ -575,31 +665,77 @@ def build_soundtrack(master_scene):
     for s in list(coll):
         if s.type == 'SOUND':
             coll.remove(s)
+    from core.compat import remove_fcurves
+    remove_fcurves(master_scene, lambda p: "sequence_editor" in p and p.endswith(".volume"))
+    _SPECS.clear()
 
-    def add_sound(name, path, ch, frame, vol=1.0, end=None):
+    def add_sound(name, path, ch, frame, vol=1.0, length=None, fi=0, fo=0):
         st = coll.new_sound(name=name, filepath=path, channel=ch, frame_start=frame)
-        st.volume = vol
-        if end is not None:
+        if length is not None:
             try:
-                st.frame_final_end = min(st.frame_final_end, end)
+                st.frame_final_duration = max(1, min(int(length), st.frame_final_duration))
             except Exception:
                 pass
+        dur = max(2, st.frame_final_duration)
+        keys = [(0, 0.0 if fi else vol), (fi, vol), (dur - fo, vol), (dur, 0.0 if fo else vol)] if (fi or fo) else None
+        if keys:
+            for off, v in keys:
+                st.volume = v
+                st.keyframe_insert("volume", frame=frame + off)
+        else:
+            st.volume = vol
+        _SPECS.append(dict(name=name, path=path, ch=ch, frame=frame, dur=dur, vol=vol,
+                           keys=[(frame + off, v) for off, v in keys] if keys else None))
         return st
 
     add_sound("Mix_Synth", out, 3, 1)
     if custom_music:
-        st = add_sound("Music_Custom", custom_music, 4, 1, vol=0.8, end=timing.TOTAL_FRAMES + 1)
-        for f, v in ((1, 0.0), (72, 0.8), (timing.TOTAL_FRAMES - 120, 0.8), (timing.TOTAL_FRAMES, 0.0)):
-            st.volume = v
-            st.keyframe_insert("volume", frame=f)
+        add_sound("Music_Custom", custom_music, 4, 1, vol=0.8, length=total, fi=72, fo=120)
         print("[audio] custom music:", custom_music)
-    ch = 5
+
+    def scene_span(sc):
+        a = timing.master_start(sc)
+        return a, timing.SCENE_FRAMES[sc]
+
+    for i, (sc, p, st, ln, vol, fi, fo) in enumerate(music_items):
+        a, nfr = scene_span(sc)
+        f0 = a + int(st * fps)
+        length = int(ln * fps) if ln else (a + nfr - f0)
+        add_sound(f"Music_{i}_{os.path.basename(p)[:24]}", p, 4 + (i % 2) * 10, f0, vol,
+                  length=length, fi=int(fi * fps), fo=int(fo * fps))
+    print(f"[audio] music strips: {len(music_items)}")
+
+    def tiled(prefix, p, ch0, f0, f1, vol, fi=12, fo=12):
+        """loop file p over [f0,f1)"""
+        n, f = 0, f0
+        while f < f1 and n < 40:
+            st = add_sound(f"{prefix}_{n}", p, ch0 + (n % 2), f, vol, length=f1 - f,
+                           fi=fi if n == 0 else 6, fo=fo if f + 1 >= f1 else 6)
+            f += max(2, st.frame_final_duration - 6)
+            n += 1
+
+    for i, (sc, p, st, en, vol) in enumerate(amb_items):
+        a, nfr = scene_span(sc)
+        f0 = a + int(st * fps)
+        f1 = a + (int(en * fps) if en else nfr)
+        tiled(f"Amb_{i}", p, 21 + 2 * i, f0, min(f1, total + 1), vol, fi=48, fo=48)
+
+    ch = 40
+    nreal = 0
     for ev in timing.EVENTS:
-        p = custom_sfx.get(ev["kind"])
-        if p:
-            add_sound(f"SFX_{ev['kind']}_{ev['frame']}", p, ch, ev["frame"],
-                      end=ev["frame"] + (ev["dur"] or 96))
-            ch = 5 + (ch - 4) % 6
-    if custom_sfx:
-        print("[audio] custom sfx:", ", ".join(sorted(custom_sfx)))
+        r = real.get(ev["kind"]) or ((custom_sfx[ev["kind"]], 1.0) if ev["kind"] in custom_sfx else None)
+        if not r:
+            continue
+        p, vol = r
+        f0 = ev["frame"]
+        if f0 > total:
+            continue
+        dur = ev["dur"]
+        if dur and dur > 24:
+            tiled(f"SFX_{ev['kind']}_{f0}", p, ch, f0, f0 + dur, vol, fi=6, fo=10)
+        else:
+            add_sound(f"SFX_{ev['kind']}_{f0}", p, ch, f0, vol, length=dur or 24 * 8, fo=6)
+        ch = 40 + (ch - 40 + 2) % 16
+        nreal += 1
+    print(f"[audio] real sfx strips: {nreal}")
     return out
