@@ -134,7 +134,7 @@ def _pchip(pts, f):
     return p0 * (2 * u3 - 3 * u2 + 1) + m0 * ((u3 - 2 * u2 + u) * dt) + p1 * (-2 * u3 + 3 * u2) + m1 * ((u3 - u2) * dt)
 
 
-def drive_vehicle(car, waypoints, scale=1.6, wheel_radius=0.030, step=2, yaw0=None, hide_outside=True):
+def drive_vehicle(car, waypoints, scale=1.6, wheel_radius=0.030, step=2, yaw0=None, hide_outside=False):
     """Animate a car along [(story_frame, (x,y,z))...].  Monotone interpolation (no creeping backwards on
     dwell keys), heading from the direction of travel (held while standing still, so the car never spins),
     wheels roll exactly with the distance travelled."""
@@ -183,14 +183,56 @@ def drive_vehicle(car, waypoints, scale=1.6, wheel_radius=0.030, step=2, yaw0=No
 
 
 def clear_props_near(objs, pts, r):
-    """Hide (scale ~0) every object whose XY position is closer than r to any of the XY points.  Returns the count."""
+    """Hide (scale ~0) every object whose XY position is closer than r to any of the XY points (r: number or fn(obj)).
+    Returns how many objects were hidden."""
+    import numpy as np
+    if not pts or not objs:
+        return 0
+    P = np.array([(float(x), float(y)) for x, y in pts])
     n = 0
     for o in objs:
         loc = o.matrix_world.translation
-        if any((loc.x - px) ** 2 + (loc.y - py) ** 2 < r * r for px, py in pts):
+        rad = r(o) if callable(r) else r
+        d2 = ((P[:, 0] - loc.x) ** 2 + (P[:, 1] - loc.y) ** 2).min()
+        if d2 < rad * rad:
             o.scale = (0.0001,) * 3
             n += 1
     return n
+
+
+def push_props_aside(objs, pts, r, dir_fn, ground, max_d=9.0, step=0.05):
+    """Like clear_props_near, but MOVES the objects out of the way instead of hiding them: each object closer than r to
+    one of the XY points slides along dir_fn(obj) -> (dx, dy) (unit vector) in small steps until it is clear of every
+    point, and is put back on the ground.  Objects that find no free spot within max_d are hidden (scale ~0).
+    Returns (moved: [(name, distance)], hidden: [names])."""
+    import numpy as np
+    if not pts or not objs:
+        return [], []
+    P = np.array([(float(x), float(y)) for x, y in pts])
+    moved, hidden = [], []
+    for o in objs:
+        loc = o.matrix_world.translation
+        rad = r(o) if callable(r) else r
+        clear = lambda x, y: ((P[:, 0] - x) ** 2 + (P[:, 1] - y) ** 2).min() >= rad * rad
+        if clear(loc.x, loc.y):
+            continue
+        d = dir_fn(o)
+        dx, dy = float(d[0]), float(d[1])
+        k, ok = 1, False
+        while k * step <= max_d:
+            x, y = loc.x + dx * k * step, loc.y + dy * k * step
+            if clear(x, y):
+                ok = True
+                break
+            k += 1
+        if ok:
+            z = ground.z(x, y, default=loc.z) - 0.01
+            o.location = (x, y, z)
+            moved.append((o.name, round(k * step, 2)))
+        else:
+            o.scale = (0.0001,) * 3
+            hidden.append(o.name)
+    return moved, hidden
 
 
 # ------------------------------------------------------------------ street props

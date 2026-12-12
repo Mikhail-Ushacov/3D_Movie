@@ -27,6 +27,32 @@ def _mats_ryokan(prefix=""):
             get_matte_material("Mat_Chinese_Gold", (0.86, 0.65, 0.16), rough=0.35, metallic=0.85)]         # 7 gold
 
 
+def _fill_wall_to_roof(bm, w, d, z0, roof_w, roof_d, z_base, thick, up_turn, ridge, mat_idx, nx=10, ny=6):
+    """Closes the gap between the top of a wall box (w x d, top at z0) and the underside of the upturned roof above it:
+    a solid block whose top follows the roof underside exactly (so walls always touch the roof)."""
+    def zt(x, y):
+        tx, ty = 2.0 * x / roof_w, 2.0 * y / roof_d
+        return z_base - thick * 0.5 + up_turn * (abs(tx) ** 2.2) + ridge * (1.0 - min(1.0, abs(ty))) + 0.002
+    xs = [-w / 2 + w * i / nx for i in range(nx + 1)]
+    ys = [-d / 2 + d * j / ny for j in range(ny + 1)]
+    top = [[bm.verts.new((x, y, zt(x, y))) for x in xs] for y in ys]
+    for j in range(ny):
+        for i in range(nx):
+            f = bm.faces.new([top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]])
+            f.material_index = mat_idx
+    lo = lambda v: bm.verts.new((v.co.x, v.co.y, z0 - 0.004))
+    for j, i0, i1, rev in ((0, 0, nx, False), (ny, 0, nx, True)):
+        for i in range(i0, i1):
+            a, b = top[j][i], top[j][i + 1]
+            f = bm.faces.new([a, lo(a), lo(b), b] if not rev else [b, lo(b), lo(a), a])
+            f.material_index = mat_idx
+    for i, rev in ((0, True), (nx, False)):
+        for j in range(ny):
+            a, b = top[j][i], top[j + 1][i]
+            f = bm.faces.new([a, lo(a), lo(b), b] if not rev else [b, lo(b), lo(a), a])
+            f.material_index = mat_idx
+
+
 def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lanterns=True):
     """Traditional house.  Local frame: facade faces -Y, ground z=0.  Returns dict(root, chimney, lantern_pts)."""
     bm = bmesh.new()
@@ -48,6 +74,7 @@ def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lan
     _box_to_bm(bm, (0, -d / 2 - 0.235, 0.122), (w - 0.04, 0.014, 0.014), 1)
     _box_to_bm(bm, (0, -d / 2 - 0.27, 0.025), (0.34, 0.10, 0.02), 6)                  # entrance step
     # lower roof
+    _fill_wall_to_roof(bm, w, d, 0.03 + h1, w + 0.34, d + 0.38, 0.03 + h1 + 0.075, 0.034, 0.075, 0.07, 0)
     add_upturned_roof_to_bm(bm, 0, 0, w + 0.34, d + 0.38, 0.03 + h1 + 0.075, 0.034, 0.075, 0.07, 2, nx=14, ny=8)
     add_upturned_roof_to_bm(bm, 0, 0, w + 0.30, d + 0.34, 0.03 + h1 + 0.104, 0.024, 0.075, 0.07, 3, nx=14, ny=8)
     top = 0.03 + h1 + 0.17
@@ -63,6 +90,7 @@ def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lan
                 bw = w2 / n2
                 _box_to_bm(bm, (x + bw / 2, -d2 / 2 - 0.004, top + h2 * 0.5), (bw * 0.76, 0.012, h2 * 0.58), 4)
         _box_to_bm(bm, (0, -d2 / 2 - 0.06, top + 0.06), (w2 * 0.9, 0.09, 0.012), 5)     # small balcony
+        _fill_wall_to_roof(bm, w2, d2, top + h2 - 0.02, w2 + 0.30, d2 + 0.30, top + h2 + 0.055, 0.030, 0.07, 0.07, 0)
         add_upturned_roof_to_bm(bm, 0, 0, w2 + 0.30, d2 + 0.30, top + h2 + 0.055, 0.030, 0.07, 0.07, 2, nx=12, ny=7)
         add_upturned_roof_to_bm(bm, 0, 0, w2 + 0.26, d2 + 0.26, top + h2 + 0.082, 0.022, 0.07, 0.07, 3, nx=12, ny=7)
         # golden roof ornaments

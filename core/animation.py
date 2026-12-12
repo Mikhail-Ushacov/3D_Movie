@@ -205,11 +205,13 @@ def pose_pigeon_seated(rig, frame, leg_angle=1.15, lean=0.10, wing_spread=0.12, 
     kf_bone(rig, "wing_upper.R", frame, rot=(0.0, wing_spread, 0.0))
 
 
-def pose_pigeon_ski(rig, frame, crouch=0.40, lean=0.28, push=0.0, spread=0.16, drop=0.012):
+def pose_pigeon_ski(rig, frame, crouch=0.40, lean=0.28, push=0.0, spread=0.16, drop=-0.0187):
     """Pigeon STANDING on skis: legs extended (slight knee bend), body leaning forward, wings holding the poles.
-    push = pole swing (-1 back .. +1 forward)."""
+    push = pole swing (-1 back .. +1 forward).  The default drop was measured (tools/probe_pigeon_ski.py): the lowest
+    point of the feet then rests on the bindings (z ~ +0.009 above the rig origin = the snow); the crouch lowers
+    the feet's reach by ~3.6 mm per unit."""
     set_key_interp('BEZIER')
-    key_pigeon_root_drop(rig, frame, drop + 0.012 * crouch)
+    key_pigeon_root_drop(rig, frame, drop - 0.0036 * crouch)
     kf_bone(rig, "pelvis", frame, rot=(lean * 0.6, 0.0, 0.0))
     kf_bone(rig, "leg.L", frame, rot=(-crouch * 0.55, 0.0, 0.0))
     kf_bone(rig, "leg.R", frame, rot=(-crouch * 0.55, 0.0, 0.0))

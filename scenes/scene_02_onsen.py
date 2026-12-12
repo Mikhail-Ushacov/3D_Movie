@@ -304,7 +304,10 @@ def build_scene_02(hero_lib):
     # through the gate to the pool
     pig.walk(291, 470, [(GX + 0.05, -0.28), (1.20, -0.14), (1.55, 0.14), (1.82, 0.40)])
     cap.walk(301, 480, [(GX + 0.0, -0.20), (1.30, -0.02), (1.60, 0.26), (1.98, 0.52)])
-    timing.add_event("steps", 291, dur=190)
+    timing.add_event("steps_wet", 291, dur=190)
+    timing.add_event("shoji", 285, dur=36)
+    timing.add_event("splash", 565, dur=60)
+    timing.add_event("capy", 1030, dur=48)
     pig.idle(471, 560, yaw=pig.face(POOL_C), head_pitch=0.14)
     cap.idle(481, 560, yaw=cap.face(POOL_C), head_pitch=0.16)
     pig.idle(561, 880, yaw=pig.face(POOL_C), head_pitch=0.16, head_yaw_amp=0.30)
@@ -388,7 +391,9 @@ def build_scene_02(hero_lib):
     for f, e in ((FLASH - 1, 0.0), (FLASH, 900.0), (FLASH + 3, 200.0), (FLASH + 10, 0.0)):
         tri["light"].energy = e
         tri["light"].keyframe_insert('energy', frame=timing.T(f))
-    timing.add_event("shutter", FLASH, dur=20)
+    timing.add_event("shutter", FLASH, dur=72)
+    timing.add_event("pigeon_coo", 2545, dur=72)
+    timing.add_event("capy", FLASH + 30, dur=48)
     timing.add_event("cup_clink", 2700, dur=10)
     set_key_interp('BEZIER')
     # everybody cheers after the photo

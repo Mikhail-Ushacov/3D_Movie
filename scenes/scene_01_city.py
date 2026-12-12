@@ -428,7 +428,7 @@ def build_scene_01(hero_lib):
             c0, c1 = int(c0 - abs(ya - y0) / sp), int(c1 + abs(yb - y1) / sp)
             y0, y1 = ya, yb
         c = build_car(col_life, f"S01_Traffic_{i}", (x, y0, 0.0), 0.0 if y1 < y0 else math.pi, body_srgb=srgb, scale=CS, van=van)
-        drive_vehicle(c, [(c0, (x, y0, 0.0)), ((c0 + c1) // 2, (x, (y0 + y1) / 2, 0.0)), (c1, (x, y1, 0.0))], scale=CS, wheel_radius=0.030)
+        drive_vehicle(c, [(c0, (x, y0, 0.0)), ((c0 + c1) // 2, (x, (y0 + y1) / 2, 0.0)), (c1, (x, y1, 0.0))], scale=CS, wheel_radius=0.030, hide_outside=True)
         timing.add_event("car_pass", (c0 + c1) // 2 - 40, dur=110)
     traffic(0, LANE_S[0], -1140, -840, 12.5, -8.5, (0.30, 0.55, 0.40))
     traffic(1, LANE_N[0], -1000, -700, -8.5, 12.5, (0.85, 0.72, 0.20), True)

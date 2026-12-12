@@ -27,7 +27,7 @@ from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
 from assets.props_shared import build_pine_tree, build_garland_string, _box_to_bm
 from assets.props_extra import (
-    build_trail_flag, build_snowman, build_flying_bird, fly_bird, add_point_glow, story_range, _finish,
+    build_trail_flag, build_snowman, build_flying_bird, fly_bird, add_point_glow, story_range, _finish, clear_props_near,
 )
 from assets.props_winter import (
     build_chalet, build_wooden_sled, build_xmas_tree, build_light_string, build_tinsel, build_trail_sign,
@@ -48,7 +48,8 @@ KICK_S = (10.5, 21.0, 31.0)               # arc-length of the kicker lips
 KICK_H = (0.10, 0.12, 0.17)
 PROFILE = [(12.0, TOP_Z), (-1.0, TOP_Z), (-3.5, 5.7), (-8.0, 4.7), (-12.0, 4.0), (-16.0, 3.1), (-21.0, 2.2), (-25.0, 1.5), (-29.0, 0.95),
            (-34.0, 0.35), (-40.0, 0.0), (-60.0, 0.0)]
-PADS = [(-2.1, 0.5, 1.1, 0.9), (-1.0, 3.5, 0.6, 0.6), (1.8, 1.8, 0.7, 0.6), (-3.2, -1.2, 0.6, 0.5)]
+PADS = [(-2.1, 0.5, 1.1, 0.9), (-1.0, 3.5, 0.6, 0.6), (1.8, 1.8, 0.7, 0.6), (-3.2, -1.2, 0.6, 0.5),
+        (2.45, -41.3, 1.45, 1.25), (0.6, -41.9, 0.9, 0.7)]           # flat pads under the gondola deck and the sled rack
 
 
 def _profile_z(y):
@@ -383,7 +384,7 @@ def build_scene_04(hero_lib):
     zs = lambda x, y: ground.z(x, y, default=0.0)
     M_end = Matrix.LocRotScale(Vector(pz(E0)[0]), Euler(pz(E0)[1], 'XYZ'), None)
     sled_end = Vector(pz(E0)[0])
-    for f in range(E0 + 3, E0 + 300, 6):                           # the sled stays where it stopped (until it is moved)
+    for f in range(E0 + 3, E0 + 100, 6):                           # the sled stays where it stopped (until the pigeon pushes it at E0+100)
         kf_obj(sled, f, loc=tuple(sled_end), rot=tuple(pz(E0)[1]))
     def world_of(f_att, local):
         Ma = Matrix.LocRotScale(Vector(pz(f_att)[0]), Euler(pz(f_att)[1], 'XYZ'), None)
@@ -393,6 +394,18 @@ def build_scene_04(hero_lib):
     wp, ep = world_of(PIG_JUMP1, tuple(sled_world(PIG_JUMP1, PIG_L)))
     STAT = Vector((2.35, -41.3, 0.0))
     STAT.z = zs(STAT.x, STAT.y) + 0.012
+    # gondola deck: a solid plank platform sunk into the flat pad; the heroes walk on it (ground sampler includes it)
+    bm = bmesh.new()
+    _box_to_bm(bm, (0.0, 0.0, -0.010), (1.5, 1.7, 0.036), 0)
+    deck = _finish(col_env, bm, "S04_Gondola_Deck", [get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))],
+                   loc=(STAT.x + 0.1, STAT.y, STAT.z - 0.012))
+    gz2 = GroundSampler([slope, deck])
+    zs = lambda x, y: gz2.z(x, y, default=0.0)
+    P.g = C.g = gz2
+    # no tree may stand in the corridor of the departing cabin (x = STAT.x, climbing along +Y)
+    trees = [o for o in bpy.data.objects if o.name.startswith("S4Pine_") and "Master" not in o.name and o.users_scene and o.users_scene[0] is scene]
+    cleared = clear_props_near(trees, [(STAT.x, STAT.y + 0.35 * k) for k in range(0, 40)], 0.85)
+    print(f"[S04] trees cleared from the cabin corridor: {cleared}")
     def dismount(rig, f_d, w, e, to, f_land, arc=0.05):
         kf_constraint(rig, "RideSled", f_d - 1, 1.0)
         kf_constraint(rig, "RideSled", f_d, 0.0)
@@ -461,10 +474,6 @@ def build_scene_04(hero_lib):
     P.walk(FP1 + 3, FP1 + 90, [(1.4, -41.2), (DOOR_X - 0.26, STAT.y + 0.05)], step_frames=2)
     timing.add_event("steps", E0 + 105, dur=170)
     # station + cabin
-    bm = bmesh.new()
-    _box_to_bm(bm, (0.0, 0.0, 0.005), (1.5, 1.7, 0.010), 0)
-    deck = _finish(col_env, bm, "S04_Gondola_Deck", [get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))],
-                   loc=(STAT.x + 0.1, STAT.y, STAT.z - 0.012))
     build_chalet(col_env, "S04_Gondola_Station", (STAT.x + 1.9, STAT.y, zs(STAT.x + 1.9, STAT.y) - 0.003), rot_z=-math.pi / 2,
                  w=1.1, d=0.7, h=0.36, scale=1.5, sign=["GONDOLA"], mat_wall=(0.30, 0.30, 0.34), fdn=0.1)
     cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10))
@@ -491,6 +500,10 @@ def build_scene_04(hero_lib):
     D_OPEN0, D_CLOSE0 = E0 + 262, E0 + 372
     animate_gondola_doors(cab, [(first, 0.0), (D_OPEN0, 0.0), (D_OPEN0 + 24, 1.0), (D_CLOSE0, 1.0), (D_CLOSE0 + 28, 0.0), (last, 0.0)])
     timing.add_event("gondola", D_OPEN0, dur=D_CLOSE0 - D_OPEN0 + 200)
+    timing.add_event("sled_stop", E0, dur=60)
+    timing.add_event("laughter", E0 + 70, dur=40)
+    timing.add_event("gondola_open", D_OPEN0, dur=48)
+    timing.add_event("gondola_close", D_CLOSE0, dur=48)
     SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.050)
     FB_C, FB_P = D_OPEN0 + 38, D_OPEN0 + 76
     for rig, sl, fb, Ac, arc in ((rig_capy, SEAT_C, FB_C, C, 0.07), (rig_pigeon, SEAT_P, FB_P, P, 0.09)):

@@ -672,3 +672,22 @@ def animate_gondola_doors(cab, keys, side=None):
             continue
         for f, o in keys:
             kf_obj(panel, f, loc=(x, yc + (yo - yc) * o, z))
+
+
+def hang_lantern(col, name, attach, drop, color_srgb=(0.9, 0.12, 0.08), scale=0.5):
+    """Chinese lantern hanging on a thin cord from `attach` (x, y, z: a point ON a wire / roof / beam).  The lantern's centre
+    is `drop` below the attach point; the cord runs from the attach point to the lantern's top cap."""
+    ax, ay, az = attach
+    lan = build_chinese_lantern(col, name, (ax, ay, az - drop), color_srgb=color_srgb, scale=scale)
+    top = az - drop + 0.039 * scale
+    bm = bmesh.new()
+    _limb(bm, (ax, ay, az), (ax, ay, top), 0.0010, 0.0010, 0, segs=4)
+    _finish(col, bm, name + "_Cord", [get_matte_material("Mat_Wire_Black", (0.05, 0.05, 0.06), rough=0.7)])
+    return lan
+
+
+def point_on_string(p0, p1, sag, t):
+    """Position on the parabola that build_light_string / build_tinsel draw between p0 and p1."""
+    a, b = Vector(p0), Vector(p1)
+    c = a.lerp(b, t) - Vector((0, 0, sag * 4 * t * (1 - t)))
+    return (c.x, c.y, c.z)
