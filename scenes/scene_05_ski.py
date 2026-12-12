@@ -28,7 +28,9 @@ from core.terrain import GroundSampler, heightfield, fbm, snow_drift
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
 from assets.props_shared import build_pine_tree, _box_to_bm, paint_sign_texture
-from assets.props_extra import build_trail_flag, build_flying_bird, fly_bird, animate_sway, story_range, _finish
+from assets.props_extra import build_trail_flag, build_flying_bird, fly_bird, animate_sway, story_range, _finish, clear_props_near, push_props_aside
+from core.trails import build_trails
+from core.dusk import animate_world_dusk
 from assets.props_winter import (
     build_chalet, build_lift_tower, build_gondola_cabin, build_ski_pair, build_snowboard, build_ski_pole, build_xmas_tree,
     build_trail_sign, build_snowboard_capy,
@@ -422,6 +424,16 @@ def build_scene_05(hero_lib):
     sun_obj.rotation_euler = (math.radians(50.0), math.radians(-20.0), math.radians(35.0))
     col_cams.objects.link(sun_obj)
     create_falling_snow_system(col_fx, "S05_Snow", seed=55, fall_speed=0.35, wind=(0.55, 0.05, 0.0), flake_radius=0.0032, density=0.9)
+    # day -> dusk, so the cross-dissolve into the evening market (scene 6) is a smooth match instead of a day/night jump
+    F_DUSK0 = 4700
+    animate_world_dusk(world, F_DUSK0, last, (0.50, 0.28, 0.36), (0.04, 0.06, 0.20), brightness=0.55)
+    set_key_interp('LINEAR')
+    for f_, e_, c_ in ((F_DUSK0, 4.0, (1.0, 0.95, 0.88)), (last, 0.9, (0.55, 0.65, 1.0))):
+        sun_data.energy = e_
+        sun_data.color = c_
+        sun_data.keyframe_insert("energy", frame=timing.T(f_))
+        sun_data.keyframe_insert("color", frame=timing.T(f_))
+    set_key_interp('BEZIER')
 
     # ------------------------------------------------------------------ gondola cabins (one endless loop)
     set_key_interp('BEZIER')
@@ -601,8 +613,12 @@ def build_scene_05(hero_lib):
         kf_obj(pole, GEAR_ON - 1, scale=(0.0001,) * 3)
         kf_obj(pole, GEAR_ON, scale=(sc,) * 3)
     timing.add_event("land", GEAR_ON, dur=10)
+    timing.add_event("bindings", GEAR_ON, dur=48)
     PA.idle(1231, 1299, yaw=0.0)
     CA.idle(1231, 1299, yaw=0.0)
+    key_pigeon_root_drop(rig_pigeon, GEAR_ON - 1, 0.0)             # the skis appear under the pigeon: lift it onto them
+    key_pigeon_root_drop(rig_pigeon, GEAR_ON + 8, -0.0187)
+    key_pigeon_root_drop(rig_pigeon, 1299, -0.0187)
 
     # ------------------------------------------------------------------ the descent
     F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2350, 3300, 5330
@@ -618,7 +634,7 @@ def build_scene_05(hero_lib):
     f_land = f_lip + 84
     cap_a += [(f_lip, sR + LIP), (f_land, sR + LIP + L_AIR), (f_land + 130, sR + lens['T1C']), (F_END, sR + lens['T1C'] + lens['C'])]
     pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, lens['T0']), (F_R - 110, sRp),
-             (F_R + 60, sRp + 4.0), (f_lip + 42, sRp + 9.5), (f_land + 130, sRp + lens['T1']), (F_END + 10, sRp + lens['T1'] + lens['D'])]
+             (F_R + 60, sRp + 4.0), (f_lip + 42, sRp + 9.5), (f_land + 180, sRp + lens['T1']), (F_END + 10, sRp + lens['T1'] + lens['D'])]
     s_cap = anchors_fn(cap_a, smooth=24)
     s_pig = anchors_fn(pig_a, smooth=24)
     rp_c = RiderPath(pts_c, F_D0, F_END, s_fn=s_cap)
@@ -657,6 +673,9 @@ def build_scene_05(hero_lib):
     animate_rider(rig_capy, ground, pts_c, F_D0, F_END, s_fn=s_cap, step=3, carve=0.40, air=cap_air, hide_outside=False,
                   yaw_off=math.pi / 2, poses=poses_c)
     animate_rider(rig_pigeon, ground, pts_p, F_D0, F_END + 10, s_fn=s_pig, step=3, carve=0.40, air=pig_air, hide_outside=False, poses=poses_p)
+    # tracks in the snow: two ski lines for the pigeon, one wide board line for the capybara (they appear behind the riders)
+    build_trails(col_env, "S05_Trail_Board", poses_c, ground, [(0.0, 0.062)], F_D0, F_END, timing.total())
+    build_trails(col_env, "S05_Trail_Skis", poses_p, ground, [(-0.017, 0.014), (0.017, 0.014)], F_D0, F_END + 10, timing.total())
     in_air = lambda f, airs: any(a['f0'] - 2 <= f <= a['f1'] + 2 for a in airs)
     for f in range(F_D0 + 3, F_END + 11, 3):
         sec = f / 24.0
@@ -678,24 +697,74 @@ def build_scene_05(hero_lib):
     pp_end = Vector(poses_p[max(poses_p)][0])
     yaw_c = math.atan2(pp_end.x - pc_end.x, -(pp_end.y - pc_end.y))
     yaw_p = math.atan2(pc_end.x - pp_end.x, -(pc_end.y - pp_end.y))
-    for f in range(F_END + 40, last + 1, 14):
-        h = abs(math.sin((f - F_END) * 0.13)) * 0.012
-        kf_obj(rig_capy, f, loc=(pc_end.x, pc_end.y, pc_end.z + h), rot=(0, 0, yaw_c))
-        kf_obj(rig_pigeon, f, loc=(pp_end.x, pp_end.y, pp_end.z + h * 1.2), rot=(0, 0, yaw_p))
-        pose_pigeon_ski(rig_pigeon, f, crouch=0.0, lean=0.0, push=0.0, spread=0.9 if h > 0.006 else 0.1, drop=0.0)
-        pose_capybara_seated(rig_capy, f, lean=0.0, foot_tuck=0.0)
-        kf_bone(rig_capy, "arm.L", f, rot=(-1.3 if h > 0.006 else 0.0, 0.0, 0.0))
-        kf_bone(rig_capy, "arm.R", f, rot=(-1.3 if h > 0.006 else 0.0, 0.0, 0.0))
+    # ---- ending: joy hops on the gear, gear off, carried to the village (no more endless hopping in place)
+    SKI_DROP = -0.0187
+    F_J0, F_G, F_Gp, F_PK, F_W0, F_W1 = F_END + 14, F_END + 100, F_END + 132, F_END + 150, F_END + 190, last - 190
+    pose_capybara_seated(rig_capy, F_J0, lean=0.0, foot_tuck=0.0)
+    for b_ in ("arm.L", "arm.R"):
+        kf_bone(rig_capy, b_, F_J0, rot=(0.0, 0.0, 0.0))
+    pose_pigeon_ski(rig_pigeon, F_J0, crouch=0.0, lean=0.0, push=0.0, spread=0.1)
+    C2 = Actor(rig_capy, "capy", (pc_end.x, pc_end.y), yaw_c, ground)
+    P2 = Actor(rig_pigeon, "pigeon", (pp_end.x, pp_end.y), yaw_p, ground)
+    C2.idle(F_J0, F_G - 1, yaw=yaw_c, happy_hop=True)
+    P2.idle(F_J0, F_Gp - 1, yaw=yaw_p, excited_flap=True)
+    for f_, v_ in ((F_J0, SKI_DROP), (F_Gp - 1, SKI_DROP), (F_Gp, 0.0)):         # still on the skis until they come off
+        key_pigeon_root_drop(rig_pigeon, f_, v_)
+    for b_ in ("arm.L", "arm.R"):
+        for f_ in range(F_J0 + 6, F_G - 6, 12):
+            kf_bone(rig_capy, b_, f_, rot=(-1.3 if (f_ // 12) % 2 else -0.2, 0.0, 0.0))
+    # the gear: hidden on the feet at F_G, lying in front of them, then carried
+    gear = [(board, 1.6, F_G), (skis, 1.4, F_Gp)] + [(pl_, pl_.scale[0], F_Gp) for pl_ in poles]
+    for o_, sc_, fg_ in gear:
+        o_.scale = (sc_,) * 3
+        kf_obj(o_, fg_ - 1, scale=(sc_,) * 3)
+        kf_obj(o_, fg_, scale=(0.0001,) * 3)
+    board_f = bpy.data.objects.new("S05_Snowboard_Final", board.data)
+    skis_f = bpy.data.objects.new("S05_Skis_Final", skis.data)
+    for o_, par, sc_, fg_ in ((board_f, rig_capy, 1.6, F_G), (skis_f, rig_pigeon, 1.4, F_Gp)):
+        col_life.objects.link(o_)
+        o_.parent = par
+        kf_obj(o_, first, scale=(0.0001,) * 3, loc=(0, 0, 0), rot=(0, 0, 0))
+        kf_obj(o_, fg_ - 1, scale=(0.0001,) * 3)
+        kf_obj(o_, fg_, scale=(sc_,) * 3)
+    lay_b, carry_b = ((0.0, -0.20, 0.006), (0.0, 0.0, -math.pi / 2)), ((0.12, -0.03, 0.13), (-1.45, 0.0, 0.25))
+    lay_s, carry_s = ((0.0, -0.20, 0.004), (0.0, 0.0, 0.0)), ((-0.10, -0.03, 0.14), (-1.40, 0.0, -0.20))
+    for o_, lay, carry, fg_ in ((board_f, lay_b, carry_b, F_G), (skis_f, lay_s, carry_s, F_Gp)):
+        kf_obj(o_, fg_, loc=lay[0], rot=lay[1])
+        kf_obj(o_, F_PK, loc=lay[0], rot=lay[1])
+        kf_obj(o_, F_PK + 34, loc=carry[0], rot=carry[1])
+    timing.add_event("gear_toss", F_G, dur=36)
+    timing.add_event("gear_toss", F_Gp, dur=36)
+    # pose reset (standing on the snow) and turning towards the village (-Y)
+    C2.idle(F_G, F_PK, yaw=yaw_c)
+    P2.idle(F_Gp, F_PK, yaw=yaw_p, head_pitch=0.0)
+    for f_ in (F_G, F_PK):
+        pose_capybara_seated(rig_capy, f_, lean=0.0, foot_tuck=0.0)
+        kf_bone(rig_capy, "arm.L", f_, rot=(0.0, 0.0, 0.0))
+        kf_bone(rig_capy, "arm.R", f_, rot=(0.0, 0.0, 0.0))
+    for f_ in (F_Gp, F_PK):
+        pose_pigeon_ski(rig_pigeon, f_, crouch=0.0, lean=0.0, push=0.0, spread=0.05, drop=0.0)
+        key_pigeon_root_drop(rig_pigeon, f_, 0.0)
+    C2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
+    P2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
+    VILLAGE = (0.0, -144.9)
+    C2.walk(F_W0, F_W1, [(VILLAGE[0] - 0.45, VILLAGE[1])], step_frames=2)
+    P2.walk(F_W0, F_W1, [(VILLAGE[0] + 0.45, VILLAGE[1])], step_frames=2)
+    C2.idle(F_W1 + 1, last, yaw=0.0, head_pitch=-0.25)
+    P2.idle(F_W1 + 1, last, yaw=0.0, head_pitch=-0.25)
+    timing.add_event("steps", F_W0, dur=F_W1 - F_W0)
     timing.add_event("sled_run", F_D0, dur=2000)
 
     # ------------------------------------------------------------------ life
     full = T0 + A[1:] + T1C[1:] + C[1:]
+    ride_xy = [(v[0][0], v[0][1]) for v in list(poses_c.values()) + list(poses_p.values())]
     for j in range(14):
         kind = ('ski', 'board')[j % 2]
         f0 = 1300 + j * 260
         pts = [(p.x + rng.uniform(-1.2, 1.2) + (2.5 if j % 2 else -2.5), p.y) for p in sample_path(full, step=3.0)[0][:36]]
         pr = random_person(col_life, f"S05_NPC{j}", rng, gear=kind, pose="crouch", scale=1.0)
         animate_rider(pr["root"], ground, pts, f0, f0 + 1300, 'lin', carve=0.45)
+        ride_xy += [(q.x, q.y) for q in sample_path(pts, step=0.5)[0]]
     for j in range(12):
         pr = random_person(col_life, f"S05_Crowd{j}", rng, pose="stand", scale=1.0)
         x = gate[0] + rng.uniform(-3.8, 3.8)
@@ -705,6 +774,8 @@ def build_scene_05(hero_lib):
     for j in range(16):
         pr = random_person(col_life, f"S05_Plaza{j}", rng, pose="stand", scale=1.0)
         x, y = rng.uniform(-5, 5), rng.uniform(-146.0, -141.0)
+        while abs(x) < 1.7 or min(math.hypot(x - q.x, y - q.y) for q in (pc_end, pp_end)) < 1.2:
+            x, y = rng.uniform(-5, 5), rng.uniform(-146.0, -141.0)
         pr["root"].location = (x, y, zat(x, y))
         pr["root"].rotation_euler = (0, 0, rng.uniform(0, 6.28))
     for i in range(8):
@@ -835,9 +906,56 @@ def build_scene_05(hero_lib):
     pm = (pc_end + pp_end) * 0.5
     add_shot(scene, col_cams, "ArrivalWide", t, [(t, (pm.x, pm.y + 6.0, pm.z + 1.6)), (F_END + 60, (pm.x, pm.y + 3.0, pm.z + 0.7))],
              [(t, (pm.x, pm.y, pm.z + 0.1)), (F_END + 60, (pm.x, pm.y, pm.z + 0.08))], lens=24, fstop=7, shake=0.002, seed=90, name="S05_Arrival", **K)
-    add_shot(scene, col_cams, "Reunion", F_END + 61, [(F_END + 61, (pm.x + 0.6, pm.y + 1.0, pm.z + 0.2)), (5760, (pm.x + 0.4, pm.y + 1.8, pm.z + 0.5)), (5880, (pm.x, pm.y + 4.0, pm.z + 3.0)), (last, (pm.x, pm.y + 8.0, pm.z + 7.0))],
-             [(F_END + 61, (pm.x, pm.y, pm.z + 0.07)), (5760, (pm.x, pm.y, pm.z + 0.07)), (5880, (pm.x, pm.y - 4.0, pm.z + 1.5)), (last, (pm.x, pm.y - 10.0, pm.z + 2.0))],
-             lens=30, fstop=6, shake=0.002, seed=91, name="S05_Reunion", **K)
+    # the heroes stop 6.4 BU apart (the two lines end at the two village approaches), so each one gets its own close-up
+    # first and the wide shot then follows them as they walk towards each other.  The camera always stays above the snow.
+    cz = lambda x, y, up: gz(x, y, up)
+    ca = (pc_end.x + 0.9, pc_end.y - 0.7)
+    add_shot(scene, col_cams, "ReunionCapy", F_END + 61, [(F_END + 61, (ca[0], ca[1], cz(ca[0], ca[1], 0.20))), (F_Gp - 1, (ca[0] - 0.1, ca[1] + 0.1, cz(ca[0], ca[1], 0.24)))],
+             [(F_END + 61, (pc_end.x, pc_end.y, pc_end.z + 0.09)), (F_Gp - 1, (pc_end.x, pc_end.y, pc_end.z + 0.09))], lens=34, fstop=4, shake=0.002, seed=91, name="S05_ReunionCapy", **K)
+    cb = (pp_end.x - 0.9, pp_end.y - 0.7)
+    add_shot(scene, col_cams, "ReunionPigeon", F_Gp, [(F_Gp, (cb[0], cb[1], cz(cb[0], cb[1], 0.18))), (F_PK + 40, (cb[0] + 0.1, cb[1] + 0.1, cz(cb[0], cb[1], 0.22)))],
+             [(F_Gp, (pp_end.x, pp_end.y, pp_end.z + 0.08)), (F_PK + 40, (pp_end.x, pp_end.y, pp_end.z + 0.08))], lens=34, fstop=4, shake=0.002, seed=92, name="S05_ReunionPigeon", **K)
+    mid_at = lambda f: (lambda u: (pm.x + (VILLAGE[0] - pm.x) * u, pm.y + (VILLAGE[1] - pm.y) * u))(
+        min(1.0, max(0.0, (f - F_W0) / float(F_W1 - F_W0))) ** 2 * (3 - 2 * min(1.0, max(0.0, (f - F_W0) / float(F_W1 - F_W0)))))
+    def tgt(f, up=0.12):
+        x, y = mid_at(f)
+        return (x, y, gz(x, y, up))
+    f_w = F_PK + 41
+    f_mid = (f_w + F_W1) // 2
+    w0, w1, w2 = (0.3, -133.0), (-0.3, -137.4), (-1.0, -141.0)
+    add_shot(scene, col_cams, "ToVillage", f_w, [(f_w, (w0[0], w0[1], cz(w0[0], w0[1], 1.5))), (f_mid, (w1[0], w1[1], cz(w1[0], w1[1], 1.0))), (F_W1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55)))],
+             [(f_w, tgt(f_w)), (f_mid, tgt(f_mid)), (F_W1, tgt(F_W1))], lens=26, fstop=6, shake=0.002, seed=93, name="S05_ToVillage", **K)
+    add_shot(scene, col_cams, "DuskRise", F_W1 + 1, [(F_W1 + 1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55))), (F_W1 + 90, (-0.6, -139.5, cz(-0.6, -139.5, 2.0))), (last, (0.0, -134.0, cz(0.0, -134.0, 7.5)))],
+             [(F_W1 + 1, tgt(F_W1)), (F_W1 + 90, (0.0, -150.0, 1.4)), (last, (0.0, -160.0, 3.0))], lens=28, fstop=7, shake=0.002, seed=94, name="S05_DuskRise", **K)
+    # no tree or rock may stand on a rider's line (heroes and NPC) or on the camera paths: crown / rock size + a margin
+    from core.compat import _fcurves_of
+    cam_xy = []
+    for co in [o for o in col_cams.objects if o.type == 'CAMERA']:
+        fcs = {fc.array_index: fc for fc in _fcurves_of(co) if fc.data_path == "location"}
+        if 0 in fcs and 1 in fcs:
+            fr0, fr1 = int(fcs[0].keyframe_points[0].co.x), int(fcs[0].keyframe_points[-1].co.x)
+            cam_xy += [(fcs[0].evaluate(f_), fcs[1].evaluate(f_)) for f_ in range(fr0, fr1 + 1, 6)]
+    props = [o for o in col_env.objects if o.name.startswith(("S5Pine_", "S5Rock_")) and "Master" not in o.name and "TPL" not in o.name]
+    gone = clear_props_near(props, ride_xy + cam_xy + [(0.0, -144.9), (-0.45, -144.9), (0.45, -144.9)],
+                            lambda o: (0.16 + 0.38 * o.scale[0]) if o.name.startswith("S5Pine_") else (0.20 + 1.05 * o.scale[0]))
+    print(f"[S05] trees / rocks cleared off the riders' lines and camera paths: {gone}")
+    # the pines along the gondola line (S5Asc_Pine_*) are not hidden but slid to the RIGHT (as seen by the camera at the moment
+    # the rider passes) until they are clear of the riders' lines and camera paths (e.g. the pigeon at frame ~1495)
+    asc = [o for o in col_env.objects if o.name.startswith("S5Asc_Pine_") and "Master" not in o.name and o.scale[0] > 0.01]
+    rider_f = [(f_, Vector(v_[0])) for d_ in (poses_c, poses_p) for f_, v_ in d_.items()]
+
+    def right_of_camera(o):
+        bf, _ = min(rider_f, key=lambda fv: (fv[1].x - o.location.x) ** 2 + (fv[1].y - o.location.y) ** 2)
+        scene.frame_set(int(bf))
+        cam_o = scene.camera
+        if cam_o is None:
+            return Vector((1.0, 0.0))
+        rv = cam_o.matrix_world.to_quaternion() @ Vector((1.0, 0.0, 0.0))
+        v2 = Vector((rv.x, rv.y))
+        return v2.normalized() if v2.length > 1e-4 else Vector((1.0, 0.0))
+    moved, hid = push_props_aside(asc, ride_xy + cam_xy, lambda o: 0.16 + 0.38 * o.scale[0], right_of_camera, ground)
+    scene.frame_set(scene.frame_start)
+    print(f"[S05] ascent pines moved to the right of the riders' lines: {moved}; hidden: {hid}")
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
     return scene

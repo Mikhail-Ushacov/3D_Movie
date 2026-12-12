@@ -1,11 +1,11 @@
-"""Scene 6 - Christmas market, the roofed cafe veranda above the little town, fireworks, the final greeting.  90 s.
+"""Scene 6 - Christmas market, the roofed cafe veranda above the little town, fireworks, the final greeting.  1990 frames.
 
  1-60      from the dusk village (S5 ends there) up to the market street
  60-540    the heroes stroll along the decorated market (stalls with sweets, lanterns, tinsel, lights)
  540-700   up the steps onto the veranda, they sit down at the table
  700-1000  close-ups: two cocoa mugs with dense steam, marshmallows, ornaments (nobody drinks)
  1000-1800 long fireworks above the decorated town, camera drifts round the veranda
- 1800-2160 the greeting "Merry Christmas and Happy New Year!" in gold, camera pulls back
+ 1830-1990 the greeting "Merry Christmas and Happy New Year!" in gold; the film ends on frame 1990 (no fly-away)
 """
 import math
 import random
@@ -31,6 +31,7 @@ from assets.props_extra import build_snowman, build_cat, build_fire_bowl, build_
 from assets.props_shared import build_street_lamp
 from assets.props_winter import (
     build_chalet, build_market_stall, build_light_string, build_tinsel, build_xmas_tree, build_cocoa_cup, build_gingerbread_house, _prism_roof, _gumdrop, _candy_cane,
+    hang_lantern, point_on_string,
 )
 from assets.people import random_person, animate_person_walk
 from assets.props_extra import animate_flicker
@@ -65,8 +66,9 @@ def build_veranda(col, ground):
     bm = bmesh.new()
     # deck + steps
     _box_to_bm(bm, (1.40, -0.10, DZ / 2), (2.40, 1.80, DZ), 1)
-    for k in range(3):
-        _box_to_bm(bm, (0.12 - 0.06 * k, -0.10, DZ * (3 - k) / 3 - 0.01 * 0), (0.12, 1.00, DZ * (3 - k) / 3), 1)
+    for k in range(3):                    # 3 low treads, each flush against the next one and the deck edge (x = 0.20)
+        hk = DZ * (3 - k) / 4.0
+        _box_to_bm(bm, (0.20 - 0.12 * k - 0.06 + 0.005, -0.10, hk / 2), (0.13, 1.00, hk), 1)
     # posts + roof
     for px in (0.25, 2.55):
         for py in (-0.90, 0.60):
@@ -96,13 +98,15 @@ def build_veranda(col, ground):
     # garlands + wreaths + lanterns
     build_light_string(col, "Ver_Lights_Front", (0.25, -0.90, DZ + 0.54), (2.55, -0.90, DZ + 0.54), sag=0.07, n=36, strength=10.0)
     build_light_string(col, "Ver_Lights_Back", (0.25, 0.60, DZ + 0.54), (2.55, 0.60, DZ + 0.54), sag=0.07, n=36, strength=10.0)
-    build_light_string(col, "Ver_Lights_Mid", (0.25, -0.15, DZ + 0.60), (2.55, -0.15, DZ + 0.60), sag=0.09, n=36, strength=10.0)
+    roof_under = lambda x: DZ + 0.52 + 0.206 * max(0.0, 1.0 - abs(x - 1.40) / 1.45)       # underside of the veranda roof (see _prism_roof)
+    build_light_string(col, "Ver_Lights_Mid", (0.25, -0.15, roof_under(0.25) - 0.002), (2.55, -0.15, roof_under(2.55) - 0.002), sag=0.09, n=36, strength=10.0)
     build_light_string(col, "Ver_Lights_Side", (2.55, -0.90, DZ + 0.52), (2.55, 0.60, DZ + 0.52), sag=0.05, n=18, strength=10.0)
     build_tinsel(col, "Ver_Tinsel_F", (0.25, -0.91, DZ + 0.50), (2.55, -0.91, DZ + 0.50), sag=0.05, colour=(0.9, 0.2, 0.2))
     build_tinsel(col, "Ver_Tinsel_G", (0.25, -0.91, DZ + 0.46), (2.55, -0.91, DZ + 0.46), sag=0.03, colour=(0.2, 0.7, 0.3))
     from assets.props_shared import build_chinese_lantern
     for i, x in enumerate((0.55, 1.1, 1.7, 2.3)):
-        build_chinese_lantern(col, f"Ver_Lantern_{i}", (x, -0.45, DZ + 0.46), color_srgb=((0.9, 0.12, 0.08), (0.95, 0.7, 0.12))[i % 2], scale=0.5)
+        hang_lantern(col, f"Ver_Lantern_{i}", (x, -0.45, roof_under(x) - 0.002), roof_under(x) - 0.002 - (DZ + 0.46),
+                     color_srgb=((0.9, 0.12, 0.08), (0.95, 0.7, 0.12))[i % 2], scale=0.5)
     # wreaths on the window frames
     bm = bmesh.new()
     for wx in (0.7, 1.4, 2.1):
@@ -209,22 +213,32 @@ def build_market(col, ground, rng):
     zat = lambda x, y: 0.0
     for i, x in enumerate(STALLS_N):
         build_market_stall(col, f"Stall_N{i}", (x, 0.95, 0.0), rot_z=0.0, scale=1.45, kind=KINDS[i % 6], seed=i)
-        build_light_string(col, f"Stall_N{i}_Lights", (x - 0.30, 0.74, 0.34), (x + 0.30, 0.74, 0.34), sag=0.03, n=8, strength=9.0)
+        build_light_string(col, f"Stall_N{i}_Lights", (x - 0.265, 0.95 - 0.236, 0.272), (x + 0.265, 0.95 - 0.236, 0.272), sag=0.03, n=8, strength=9.0)
         add_point_glow(col, f"Stall_N{i}_Glow", (x, 0.6, 0.25), 0.8, (1.0, 0.75, 0.4), 0.04)
     for i, x in enumerate(STALLS_N[:4]):
         xx = x + 0.55
         build_market_stall(col, f"Stall_S{i}", (xx, -1.15, 0.0), rot_z=math.pi, scale=1.45, kind=KINDS[(i + 3) % 6], seed=10 + i)
-        build_light_string(col, f"Stall_S{i}_Lights", (xx - 0.30, -0.94, 0.34), (xx + 0.30, -0.94, 0.34), sag=0.03, n=8, strength=9.0)
+        build_light_string(col, f"Stall_S{i}_Lights", (xx - 0.265, -1.15 + 0.236, 0.272), (xx + 0.265, -1.15 + 0.236, 0.272), sag=0.03, n=8, strength=9.0)
         add_point_glow(col, f"Stall_S{i}_Glow", (xx, -0.8, 0.25), 0.8, (1.0, 0.75, 0.4), 0.04)
-    # strings of lights and tinsel across the street
-    for i, x in enumerate(np.arange(-6.0, -0.4, 0.8)):
-        build_light_string(col, f"Cross_Lights_{i}", (x, 0.75, 0.52), (x + 0.2, -0.95, 0.52), sag=0.10, n=18, strength=11.0,
+    # strings of lights and tinsel across the street: hooked onto the ridge ends of a north and a south stall roof
+    # (roof ridge top = stall height 0.20 * 1.45 + rise 0.075 * 1.45; front edge = stall y -/+ (D/2 + 0.05) * 1.45)
+    from assets.props_shared import build_chinese_lantern
+    ridge_z = (0.20 + 0.075) * 1.45 + 0.004
+    pairs = [(STALLS_N[0], STALLS_N[0] + 0.55), (STALLS_N[1], STALLS_N[1] + 0.55), (STALLS_N[2], STALLS_N[2] + 0.55),
+             (STALLS_N[3], STALLS_N[3] + 0.55), (STALLS_N[4], STALLS_N[3] + 0.55)]
+    lan_cols = ((0.9, 0.12, 0.08), (0.95, 0.7, 0.12), (0.9, 0.3, 0.5), (0.2, 0.7, 0.8))
+    for i, (xn, xs_) in enumerate(pairs):
+        p0 = (xn, 0.95 - 0.232, ridge_z)
+        p1 = (xs_, -1.15 + 0.232, ridge_z)
+        build_light_string(col, f"Cross_Lights_{i}", p0, p1, sag=0.10, n=18, strength=11.0,
                            colors=[(1.0, 0.78, 0.30), (0.95, 0.25, 0.18), (0.20, 0.85, 0.45), (0.25, 0.65, 1.0)])
         if i % 2 == 0:
-            build_tinsel(col, f"Cross_Tinsel_{i}", (x + 0.4, 0.75, 0.56), (x + 0.6, -0.95, 0.56), sag=0.08, colour=(0.95, 0.75, 0.2) if i % 4 == 0 else (0.85, 0.15, 0.2))
-    from assets.props_shared import build_chinese_lantern
-    for i, x in enumerate(np.arange(-6.2, -0.4, 0.7)):
-        build_chinese_lantern(col, f"Street_Lantern_{i}", (x, 0.0 + 0.1 * math.sin(i), 0.60), color_srgb=rng.choice(((0.9, 0.12, 0.08), (0.95, 0.7, 0.12), (0.9, 0.3, 0.5))), scale=0.45)
+            q0 = (p0[0] + 0.012, p0[1], p0[2] - 0.004)
+            q1 = (p1[0] + 0.012, p1[1], p1[2] - 0.004)
+            build_tinsel(col, f"Cross_Tinsel_{i}", q0, q1, sag=0.075, colour=(0.95, 0.75, 0.2) if i % 4 == 0 else (0.85, 0.15, 0.2))
+        for k, t in enumerate((0.3, 0.7)):
+            ax, ay, az = point_on_string(p0, p1, 0.10, t)
+            hang_lantern(col, f"Street_Lantern_{i}_{k}", (ax, ay, az), 0.05, color_srgb=lan_cols[(i + k) % 4], scale=0.45)
     for i in range(4):
         build_xmas_tree(col, f"Market_Tree_{i}", (-6.8 + 0.5 * i, 0.2 + (i % 2) * 0.5, 0.0), height=0.75 - 0.08 * i, seed=30 + i)
     build_gingerbread_house(col, "Market_Gingerbread", (-0.8, 1.5, 0.0), rot_z=math.radians(-25), scale=1.5, seed=7)
@@ -301,14 +315,10 @@ def build_scene_06(hero_lib):
 
     class G:
         def z(self, x, y, default=0.0, **kw):
-            if -0.06 <= x <= 2.65 and -0.95 <= y <= 0.8:
-                if x >= 0.06:
-                    return DZ
-                if abs(y + 0.10) > 0.50 and x < 0.2:
-                    return base_ground.z(x, y, default=default)
-                return DZ * 0.667 if x >= 0.0 else DZ * 0.333
-            if 0.0 <= x < 0.2 and abs(y + 0.10) > 0.5:
-                return base_ground.z(x, y, default=default)
+            if 0.20 <= x <= 2.65 and -0.95 <= y <= 0.8:
+                return DZ
+            if -0.16 <= x < 0.20 and abs(y + 0.10) <= 0.50:                # the three treads (heights DZ*3/4, DZ/2, DZ/4)
+                return DZ * (3 - min(2, int((0.20 - x) // 0.12))) / 4.0
             return base_ground.z(x, y, default=default)
     ground = G()
     build_veranda(col_env, ground)
@@ -339,15 +349,15 @@ def build_scene_06(hero_lib):
         fly_bird(b, [(first + 40 * i, (-3.0, -3.0 + 0.5 * i, 1.8)), (900 + 30 * i, (1.5, -5.0, 2.6)), (1900 + 30 * i, (5.0, -6.0, 3.6))], flap_hz=5.5 + 0.3 * i)
 
     # ------------------------------------------------------------------ heroes
-    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S06", location=(-4.4, STREET_Y + 0.12, 0.0), rot_z=-math.pi / 2)
-    rig_capy, _ = hero_lib.spawn_capybara(scene, col_chars, "S06", location=(-4.4, STREET_Y - 0.10, 0.0), rot_z=-math.pi / 2)
+    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S06", location=(-4.4, STREET_Y + 0.12, 0.0), rot_z=math.pi / 2)
+    rig_capy, _ = hero_lib.spawn_capybara(scene, col_chars, "S06", location=(-4.4, STREET_Y - 0.10, 0.0), rot_z=math.pi / 2)
     rig_hat, _ = hero_lib.spawn_hat(scene, col_chars, "S06")
     rig_poncho, _ = hero_lib.spawn_poncho(scene, col_chars, "S06")
     attach_hat_to_pigeon(rig_hat, rig_pigeon, influence=1.0)
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
     G_ = dict(ground=ground)
-    P = Actor(rig_pigeon, "pigeon", (-4.4, STREET_Y + 0.12), -math.pi / 2, ground)
-    C = Actor(rig_capy, "capy", (-4.4, STREET_Y - 0.10), -math.pi / 2, ground)
+    P = Actor(rig_pigeon, "pigeon", (-4.4, STREET_Y + 0.12), math.pi / 2, ground)
+    C = Actor(rig_capy, "capy", (-4.4, STREET_Y - 0.10), math.pi / 2, ground)
     # they stop at stalls, look, and walk on
     P.idle(first, 90)
     C.idle(first, 90)
@@ -362,6 +372,8 @@ def build_scene_06(hero_lib):
         kf_bone(rig_pigeon, "head", f, rot=(0.0, 0.0, 0.45 * math.sin(sec * 0.9)))
         kf_bone(rig_capy, "head", f, rot=(0.0, 0.0, -0.45 * math.sin(sec * 0.8 + 1)))
     timing.add_event("steps", 91, dur=390)
+    timing.add_event("steps_wood", 481, dur=80)
+    timing.add_event("cup_clink", 605, dur=20)
     # up the steps, to the chairs
     cx_p, cx_c = TABLE[0] - 0.105, TABLE[0] + 0.105
     P.walk(481, 560, [(0.45, -0.10), (cx_p, TABLE[1] + 0.12)], step_frames=2)
@@ -369,14 +381,20 @@ def build_scene_06(hero_lib):
     set_key_interp('BEZIER')
     seat_z = DZ + 0.049
     pose_pigeon_seated(rig_pigeon, 561, leg_angle=0.0, lean=0.0, wing_spread=0.0)
-    for rig, cx, yaw, f0 in ((rig_capy, cx_c, -1.45, 566), (rig_pigeon, cx_p, 1.45, 576)):
+    seat_yaw = {}                             # final yaw of each hero on the chair (held to the end: no slow 360-degree drift)
+    for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, 566, C.yaw), (rig_pigeon, cx_p, 1.45, 576, P.yaw)):
         a = _rig_loc_at(rig, 560)
+        dyaw = (yaw - y_in + math.pi) % (2 * math.pi) - math.pi
+        if rig is rig_capy:                   # the capybara turns round through the table side (never the long way)
+            while dyaw > 0.0:
+                dyaw -= 2 * math.pi
+        seat_yaw[rig.name] = y_in + dyaw
         b = Vector((cx, TABLE[1] + 0.01, seat_z))
         for k in range(0, 17, 2):
             u = k / 16.0
             e = u * u * (3 - 2 * u)
             pos = Vector(a).lerp(b, e) + Vector((0, 0, math.sin(math.pi * e) * 0.04))
-            kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, yaw * e + (rig.rotation_euler.z if False else 0.0)))
+            kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, y_in + dyaw * e))
     pose_pigeon_seated(rig_pigeon, 600, leg_angle=1.15, lean=0.06, wing_spread=0.06)
     pose_capybara_seated(rig_capy, 590, lean=0.04, foot_tuck=0.38)
     for f in range(601, last + 1, 14):
@@ -387,13 +405,8 @@ def build_scene_06(hero_lib):
         kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.10 * math.sin(sec * 3.4), 0.0))
         kf_bone(rig_capy, "ear.R", f, rot=(0.0, -0.10 * math.sin(sec * 3.4), 0.0))
     # fix seated yaw (hold)
-    kf_obj(rig_capy, last, loc=(cx_c, TABLE[1] + 0.01, seat_z), rot=(0, 0, -1.45))
-    kf_obj(rig_pigeon, last, loc=(cx_p, TABLE[1] + 0.01, seat_z), rot=(0, 0, 1.45))
-    # when the greeting appears they look at the sky (the camera sees them from behind)
-    for f in (1850, 1900):
-        kf_bone(rig_pigeon, "head", f, rot=(-0.45, 0.0, 0.2))
-        kf_bone(rig_capy, "head", f, rot=(-0.40, 0.0, -0.2))
-
+    kf_obj(rig_capy, last, loc=(cx_c, TABLE[1] + 0.01, seat_z), rot=(0, 0, seat_yaw[rig_capy.name]))
+    kf_obj(rig_pigeon, last, loc=(cx_p, TABLE[1] + 0.01, seat_z), rot=(0, 0, seat_yaw[rig_pigeon.name]))
     # other guests: four more (bigger) tables with visitors; ours is the small one in the middle
     def visitor_table(idx, tx_, ty_):
         bmv = bmesh.new()
@@ -457,7 +470,7 @@ def build_scene_06(hero_lib):
     kinds = ["sphere", "ring", "willow", "sphere", "heart", "sphere", "ring"]
     t = 1010
     n_fw = 0
-    while t < 2060:
+    while t < last - 20:
         k = n_fw
         cx = rng.uniform(-6.5, 6.5)
         cy = rng.uniform(-14.0, -9.0)
@@ -523,7 +536,10 @@ def build_scene_06(hero_lib):
     add_point_glow(col_cams, "Greeting_Glow", (1.5, -6.0, 4.6), 600.0, (1.0, 0.75, 0.35), 0.3)
     for k, (ox, oz) in enumerate(((-2.4, 0.4), (2.4, 0.5), (0.0, 1.0), (-1.4, -0.7), (1.4, -0.7))):
         create_firework_burst(col_fx, f"FWT_{k}", (1.5 + ox, -7.2, 4.6 + oz), F_T + 4 + k * 9, (1.0, 0.8, 0.35), radius=0.8, kind="willow", n=90, seed=200 + k, life=100, flash=False)
-    timing.add_event("bells", F_T, dur=200)
+    timing.add_event("bells", F_T, dur=min(200, last - F_T))
+    timing.add_event("firecracker", 1760, dur=last - 1760)
+    timing.add_event("crowd_aah", F_T, dur=150)
+    timing.add_event("final_note", last - 110, dur=100)
 
     # ------------------------------------------------------------------ cameras
     K = dict(pullback=1.0, lens_scale=1.0)
@@ -555,8 +571,8 @@ def build_scene_06(hero_lib):
              [(1301, (TABLE[0], TABLE[1], DZ + 0.10)), (1450, (TABLE[0], TABLE[1], DZ + 0.12)), (1600, (TABLE[0], TABLE[1], DZ + 0.12))], lens=26, fstop=5, seed=69, name="S06_09_VerandaOrbit", **K)
     add_shot(scene, col_cams, "10_SkyShow", 1601, [(1601, (1.5, -0.4, DZ + 0.12)), (1700, (1.5, -1.0, 0.18)), (1829, (1.5, -1.6, 0.25))],
              [(1601, (1.5, -9.0, 2.6)), (1700, (1.5, -9.5, 3.0)), (1829, (1.5, -8.0, 3.8))], lens=22, fstop=8, seed=70, name="S06_10_SkyShow", **K)
-    add_shot(scene, col_cams, "11_Greeting", 1830, [(1830, (1.5, -1.6, 0.25)), (1980, (1.5, -2.2, 0.35)), (last, (1.5, -3.0, 0.55))],
-             [(1830, (1.5, -7.0, 4.2)), (1980, (1.5, -7.0, 4.3)), (last, (1.5, -7.0, 4.0))], lens=20, fstop=8, seed=71, name="S06_11_Greeting", **K)
+    add_shot(scene, col_cams, "11_Greeting", 1830, [(1830, (1.5, -1.6, 0.25)), (last, (1.5, -2.2, 0.35))],
+             [(1830, (1.5, -7.0, 4.2)), (last, (1.5, -7.0, 4.3))], lens=20, fstop=8, seed=71, name="S06_11_Greeting", **K)
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
     return scene
