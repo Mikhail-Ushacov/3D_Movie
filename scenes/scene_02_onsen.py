@@ -107,7 +107,7 @@ def _build_world(col, rng):
     build_wood_deck(col, "Onsen_Deck", (3.3, -0.95), (0.9, 0.55), z=0.012)
     build_wood_fence(col, "Onsen_Fence_N1", (1.35, 0.64), (1.90, 0.64), h=0.07)
     build_wood_fence(col, "Onsen_Fence_N2", (2.55, 0.64), (3.05, 0.64), h=0.07)
-    build_wood_fence(col, "Onsen_Fence_S", (1.35, -1.52), (1.9, -1.52), h=0.07)
+    build_wood_fence(col, "Onsen_Fence_S", (1.35, 0.48), (1.9, 0.48), h=0.07)
 
     # stepping stones: gate -> pool -> garden
     pts = [(1.05, -0.25), (1.25, -0.12), (1.45, 0.06), (1.62, 0.22), (1.82, 0.36), (2.05, 0.50), (2.30, 0.68), (2.45, 0.82)]

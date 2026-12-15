@@ -218,7 +218,7 @@ def build_summit(col, ground, rng):
     gx, gy = GATE
     bm = bmesh.new()
     for sx in (-0.45, 0.45):
-        _box_to_bm(bm, (gx + sx, gy, SUMMIT_Z + 0.20), (0.03, 0.03, 0.40), 0)
+        _box_to_bm(bm, (gx + sx, gy, SUMMIT_Z - 0.80), (0.03, 0.03, 2.40), 0)
     _box_to_bm(bm, (gx, gy, SUMMIT_Z + 0.40), (0.95, 0.03, 0.04), 0)
     g, _ = finalize_mesh(bm, "Start_Gate", "Start_Gate", col, smooth=False)
     bm.free()

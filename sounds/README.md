@@ -168,3 +168,13 @@ C:\Users\Owner\AppData\Local\Programs\Python\Python313\python.exe tools\build_so
 
 Скрипт идемпотентен: уже скачанные файлы проверяются по сигнатуре и не загружаются повторно. `--list` показывает план без загрузки.
 
+
+## Как собирается звук фильма
+
+Весь звук — только реальные записи из этой библиотеки (music, songs, ambience, sfx), без синтеза и без `*generated*`.
+Партитура по кадрам сцен — `core/cue_sheet.py`, движок — `tools/mix_soundtrack.py` (+ `tools/mixlib.py`).
+
+1. `blender -b film.blend --python tools/probe_motion_cues.py` — снимает тайминги (прыжки, повороты, события) в `render/audio/motion_cues.json`.
+2. `py -3 tools/mix_soundtrack.py` — микс, WAV по клипам и стемы в `render/audio/final/`, новые MKV в `render/_mkv_new/`.
+3. Закрыть FilmCraft и выполнить `py -3 tools/mix_soundtrack.py --swap` — новые MKV встают на место `render/*.mkv` (оригиналы — в `render/_mkv_orig_audio/`).
+4. `py -3 tools/review_audio.py` — графики уровней по сценам в `render/audio/final/review/`.

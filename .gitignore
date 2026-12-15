@@ -13,9 +13,17 @@ _orig/
 _v1_backup/
 r61
 
-# Renders & media outputs
+# Renders, exports & final deliverables
 renders/
+render/
+ready/
 out/
+
+# Editor project files & autosaves
+Auto-Save/
+*.fcproj
+
+# Media outputs
 *.png
 *.jpg
 *.jpeg
@@ -30,6 +38,7 @@ sounds/music/
 sounds/ambience/
 sounds/sfx/
 sounds/generated/
+sounds/songs/
 sounds/*.wav
 sounds/*.mp3
 sounds/*.ogg
