@@ -53,6 +53,49 @@ def _fill_wall_to_roof(bm, w, d, z0, roof_w, roof_d, z_base, thick, up_turn, rid
             f.material_index = mat_idx
 
 
+def _finial_to_bm(bm, z0, mat=7):
+    """Chinese ridge finial: small base disc, thin stem, smooth gold ball, tiny tip."""
+    _cyl(bm, (0, 0, z0 + 0.002), 0.0085, 0.0070, 0.004, mat, segs=16)
+    _cyl(bm, (0, 0, z0 + 0.0085), 0.0030, 0.0022, 0.013, mat, segs=12)
+    _sphere(bm, (0, 0, z0 + 0.0215), (0.0078, 0.0078, 0.0078), mat, 3)
+    _cyl(bm, (0, 0, z0 + 0.0325), 0.0022, 0.0004, 0.0080, mat, segs=10)
+
+
+def _chain_to_bm(bm, x, y, z0, z1, mat, link_len=0.0095, link_w=0.0050, r=0.0010):
+    """Vertical chain between z0 (bottom) and z1 (top): elliptical links alternately in the XZ and YZ planes."""
+    n = max(2, int(round((z1 - z0) / (link_len * 0.78))))
+    step = (z1 - z0) / n
+    for k in range(n):
+        zc = z0 + step * (k + 0.5)
+        along_x = (k % 2 == 0)
+        ring = []
+        for j in range(12):
+            a = 2 * math.pi * j / 12
+            u, v = 0.5 * link_w * math.cos(a), 0.5 * link_len * math.sin(a)
+            ring.append((u, v))
+        tube = []
+        for j in range(12):
+            (u0, v0), (u1, v1) = ring[j], ring[(j + 1) % 12]
+            tx, tz = u1 - u0, v1 - v0
+            L = math.hypot(tx, tz) or 1.0
+            nx_, nz_ = tz / L, -tx / L                           # in-plane normal of the loop
+            row = []
+            for m in range(5):
+                b = 2 * math.pi * m / 5
+                off_n, off_y = r * math.cos(b), r * math.sin(b)
+                pu, pv = u0 + nx_ * off_n, v0 + nz_ * off_n
+                if along_x:
+                    row.append(bm.verts.new((x + pu, y + off_y, zc + pv)))
+                else:
+                    row.append(bm.verts.new((x + off_y, y + pu, zc + pv)))
+            tube.append(row)
+        for j in range(12):
+            r0, r1 = tube[j], tube[(j + 1) % 12]
+            for m in range(5):
+                f = bm.faces.new([r0[m], r0[(m + 1) % 5], r1[(m + 1) % 5], r1[m]])
+                f.material_index = mat
+
+
 def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lanterns=True):
     """Traditional house.  Local frame: facade faces -Y, ground z=0.  Returns dict(root, chimney, lantern_pts)."""
     bm = bmesh.new()
@@ -89,12 +132,11 @@ def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lan
             if i < n2:
                 bw = w2 / n2
                 _box_to_bm(bm, (x + bw / 2, -d2 / 2 - 0.004, top + h2 * 0.5), (bw * 0.76, 0.012, h2 * 0.58), 4)
-        _box_to_bm(bm, (0, -d2 / 2 - 0.06, top + 0.06), (w2 * 0.9, 0.09, 0.012), 5)     # small balcony
         _fill_wall_to_roof(bm, w2, d2, top + h2 - 0.02, w2 + 0.30, d2 + 0.30, top + h2 + 0.055, 0.030, 0.07, 0.07, 0)
         add_upturned_roof_to_bm(bm, 0, 0, w2 + 0.30, d2 + 0.30, top + h2 + 0.055, 0.030, 0.07, 0.07, 2, nx=12, ny=7)
         add_upturned_roof_to_bm(bm, 0, 0, w2 + 0.26, d2 + 0.26, top + h2 + 0.082, 0.022, 0.07, 0.07, 3, nx=12, ny=7)
         # golden roof ornaments
-        _sphere(bm, (0, 0, top + h2 + 0.17), (0.014, 0.014, 0.020), 7, 1)
+        _finial_to_bm(bm, top + h2 + 0.146)
         _box_to_bm(bm, (w2 * 0.28, d2 * 0.1, top + h2 + 0.20), (0.04, 0.04, 0.10), 0)    # chimney
         _box_to_bm(bm, (w2 * 0.28, d2 * 0.1, top + h2 + 0.255), (0.05, 0.05, 0.012), 3)
         chim = (w2 * 0.28, d2 * 0.1, top + h2 + 0.27)
@@ -102,15 +144,26 @@ def build_ryokan(col, name, loc, rot_z=0.0, w=1.6, d=0.7, floors=2, h1=0.30, lan
         _box_to_bm(bm, (w * 0.28, d * 0.12, top + 0.05), (0.04, 0.04, 0.10), 0)
         _box_to_bm(bm, (w * 0.28, d * 0.12, top + 0.105), (0.05, 0.05, 0.012), 3)
         chim = (w * 0.28, d * 0.12, top + 0.12)
-        _sphere(bm, (0, 0, top + 0.035), (0.012, 0.012, 0.018), 7, 1)
-    obj = _finish(col, bm, name, _mats_ryokan(), loc=loc, rot=rot_z)
-    root = obj
+        _finial_to_bm(bm, top + 0.013)
     lan_pts = []
     if lanterns:
+        # every lantern hangs on a short gold chain from a hook plate under the lower roof's eaves: the roof
+        # underside height is found by a ray cast straight up (the eaves curve up toward the corners)
+        from mathutils.bvhtree import BVHTree
+        bvh = BVHTree.FromBMesh(bm)
         n = max(3, int(w / 0.34))
         for i in range(n):
             lx = -w / 2 + 0.12 + (w - 0.24) * i / max(1, n - 1)
-            lan_pts.append((lx, -d / 2 - 0.20, 0.03 + h1 - 0.015))
+            ly = -d / 2 - 0.17
+            hit = bvh.ray_cast((lx, ly, 0.03 + h1), (0.0, 0.0, 1.0), 0.5)
+            z_roof = hit[0].z if hit[0] is not None else 0.03 + h1 + 0.06
+            z_top = z_roof - 0.040                                    # chain length 4 cm (model units)
+            lan_pts.append((lx, ly, z_top - 0.0224))                  # lantern origin: body middle, top = origin + 0.0224
+            _box_to_bm(bm, (lx, ly, z_roof - 0.002), (0.016, 0.016, 0.004), 7)          # hook plate on the soffit
+            _chain_to_bm(bm, lx, ly, z_top, z_roof - 0.003, 7)
+    obj = _finish(col, bm, name, _mats_ryokan(), loc=loc, rot=rot_z)
+    root = obj
+    if lanterns:
         for i, p in enumerate(lan_pts):
             c, s = math.cos(rot_z), math.sin(rot_z)
             wp = (loc[0] + p[0] * c - p[1] * s, loc[1] + p[0] * s + p[1] * c, loc[2] + p[2])

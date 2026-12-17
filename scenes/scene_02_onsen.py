@@ -41,16 +41,20 @@ from assets.props_onsen import (
     build_tripod_camera,
 )
 from assets.people import build_person, animate_driver
-from assets.capybaras_npc import create_realistic_capybara, animate_realistic_capybara
+from assets.capybaras_npc import (
+    create_realistic_capybara, animate_realistic_capybara, animate_realistic_walk, animate_bather_idle, head_crown,
+)
 from core.continuity import TAXI_SCALE, door_closeup, SKY_DIR, SKY_LENS
 
 SCENE = "02_Onsen_Courtyard"
 Z_ROAD = -0.0225                      # road surface (sidewalks / courtyard are at z = 0)
 TAXI_STOP = (-0.215, -0.35, Z_ROAD)   # the taxi of scene 1 (same size, door close-up is the match cut)
 GX = 0.90                             # gate / front wall x
-POOL_C = (2.2, -0.5)
+POOL_C = (2.03, -0.5)          # pool rocks span x 1.12..2.94: they must stay clear of the ryokan's porch (x >= 3.07)
+POOL_RX, POOL_RY = 0.655, 0.55
+WATER_Z = 0.016
 BONSAI = (2.78, 1.22)
-BIG_POS = (2.52, 1.14)
+BIG_POS = (2.42, 1.04)               # clear of the New-Year bonsai's pot (radius ~0.23 m at (2.78, 1.22))
 TRI_S = 0.9
 CAM_FRONT = (1.28, 1.18)              # tripod position (lens looks +X)
 
@@ -103,18 +107,20 @@ def _build_world(col, rng):
     build_cat(col, "Onsen_RoofCat", (3.72, 0.38, 0.46), rot=math.radians(200), scale=1.0)
 
     # pool + deck + rim details
-    pool = build_onsen_pool(col, "Onsen_Pool", POOL_C, 0.78, 0.55, seed=3)
-    build_wood_deck(col, "Onsen_Deck", (3.3, -0.95), (0.9, 0.55), z=0.012)
+    pool = build_onsen_pool(col, "Onsen_Pool", POOL_C, POOL_RX, POOL_RY, seed=3, water_z=WATER_Z)
+    # boardwalk on the strip between the pool's south rocks (y>=-1.03) and the bath-house porch rail (y<=-1.29);
+    # the old 0.9x0.55 deck at (3.3,-0.95) sat on the pool rocks/water and inside the main ryokan's porch
+    build_wood_deck(col, "Onsen_Deck", (2.45, -1.17), (0.9, 0.20), z=0.012)
     build_wood_fence(col, "Onsen_Fence_N1", (1.35, 0.64), (1.90, 0.64), h=0.07)
     build_wood_fence(col, "Onsen_Fence_N2", (2.55, 0.64), (3.05, 0.64), h=0.07)
-    build_wood_fence(col, "Onsen_Fence_S", (1.35, 0.48), (1.9, 0.48), h=0.07)
+    build_wood_fence(col, "Onsen_Fence_S", (1.35, -1.04), (1.9, -1.04), h=0.07)   # south-west rim of the pool, in front of the bath house
 
     # stepping stones: gate -> pool -> garden
     pts = [(1.05, -0.25), (1.25, -0.12), (1.45, 0.06), (1.62, 0.22), (1.82, 0.36), (2.05, 0.50), (2.30, 0.68), (2.45, 0.82)]
     build_stepping_stones(col, "Onsen_Path", pts, ground, rng)
     pts2 = [(2.9 + 0.15 * i, 0.05 + 0.02 * ((-1) ** i)) for i in range(-1, 4)]
     # stone lanterns
-    for i, (x, y, s) in enumerate(((1.12, -0.52, 1.1), (1.12, 0.02, 1.1), (1.5, 0.55, 1.0), (3.0, 0.55, 1.1), (2.2, 1.7, 1.0), (3.25, 1.55, 1.0), (1.4, -1.35, 1.0))):
+    for i, (x, y, s) in enumerate(((1.02, -0.52, 1.1), (1.02, 0.02, 1.1), (1.68, 0.55, 1.0), (3.0, 0.55, 1.1), (2.2, 1.7, 1.0), (3.25, 1.55, 1.0), (1.4, -1.35, 1.0))):
         build_stone_lantern(col, f"Onsen_StoneLantern_{i}", (x, y, ground.z(x, y)), scale=s)
         add_point_glow(col, f"Onsen_LanternGlow_{i}", (x, y, ground.z(x, y) + 0.095 * s), 0.35, (1.0, 0.72, 0.4), 0.01, flicker=0.12, seed=30 + i)
     # bamboo along the back and sides
@@ -183,20 +189,22 @@ def build_scene_02(hero_lib):
     fo = bpy.data.objects.new("S02_Fill", fill); fo.location = (2.5, 0.0, 3.0); col_cams.objects.link(fo)
 
     create_falling_snow_system(col_fx, "S02_Snow", seed=22, fall_speed=0.15, wind=(0.01, 0.0, 0.0))
-    # dense steam: several overlapping volumes above the big pool, thinner banks drifting beyond it
     cx, cy = POOL_C
-    create_steam_volume_box(col_fx, "S02_Steam_Core", (cx, cy, 0.05), (1.9, 1.5, 0.09), density=0.30, rise_speed=0.05)
-    create_steam_volume_box(col_fx, "S02_Steam_Mid", (cx, cy, 0.11), (2.1, 1.6, 0.10), density=0.16, rise_speed=0.07)
-    create_steam_volume_box(col_fx, "S02_Steam_W", (cx - 0.9, cy + 0.3, 0.07), (0.8, 1.2, 0.09), density=0.20, rise_speed=0.06)
-    create_steam_volume_box(col_fx, "S02_Steam_E", (cx + 0.9, cy - 0.1, 0.07), (0.8, 1.2, 0.09), density=0.20, rise_speed=0.06)
-    create_steam_volume_box(col_fx, "S02_House_Smoke", (main["chimney"][0], main["chimney"][1], main["chimney"][2] + 0.18), (0.18, 0.18, 0.36), density=0.5, rise_speed=0.05)
-    create_steam_volume_box(col_fx, "S02_BathHouse_Smoke", (houses[0]["chimney"][0], houses[0]["chimney"][1], houses[0]["chimney"][2] + 0.14),
-                            (0.14, 0.14, 0.28), density=0.45, rise_speed=0.05)
+    # steam over the hot water: ONE volume that stays inside the pool outline; practically invisible near the water
+    # (clear view of the bathers) and thickening with height (cold air on top), soft top, rises slowly
+    create_steam_volume_box(col_fx, "S02_Steam_Core", (cx, cy + 0.07, 0.25), (1.65, 1.05, 0.50), density=6.0, rise_speed=0.06,
+                            profile='cold_lid')
+    # chimney smoke: grey (visible against the snow / sky), a taller plume that thins out toward the top
+    create_steam_volume_box(col_fx, "S02_House_Smoke", (main["chimney"][0], main["chimney"][1], main["chimney"][2] + 0.28), (0.20, 0.20, 0.60),
+                            density=120.0, rise_speed=0.05, smoke=True, profile='plume')
+    create_steam_volume_box(col_fx, "S02_BathHouse_Smoke", (houses[0]["chimney"][0], houses[0]["chimney"][1], houses[0]["chimney"][2] + 0.21),
+                            (0.16, 0.16, 0.46), density=110.0, rise_speed=0.05, smoke=True, profile='plume')
 
     # ---------------- the New-Year bonsai ----------------
     ny_bonsai = build_ny_bonsai(col_env, "Onsen_NY_Bonsai", (BONSAI[0], BONSAI[1], 0.0), scale=2.1)
 
     # ---------------- bathing capybaras: ~16 cute plush bathers ----------------
+    crown, _up = head_crown('bath')
     bathers = []
     tries = 0
     while len(bathers) < 18 and tries < 900:
@@ -211,31 +219,34 @@ def build_scene_02(hero_lib):
         bathers.append((x, y, sc))
     for i, (x, y, sc) in enumerate(bathers):
         yaw0 = rng.uniform(-math.pi, math.pi)
-        rig, _ = create_realistic_capybara(scene, col_npcs, f"Bath{i}", (x, y, -0.016 * sc), rot_z=yaw0, pose='loaf', scale=sc,
-                                           tone=i % 3, hair_count=700, child=3)
+        rig, _ = create_realistic_capybara(scene, col_npcs, f"Bath{i}", (x, y, -0.0105 * sc), rot_z=yaw0, pose='bath', scale=sc,
+                                           tone=i % 3, hair_count=6000, child=6)
         ph = rng.uniform(0, 6.28)
-        animate_realistic_capybara(rig, first, last, seed=i + 3, step=12, look=0.45)
+        kind = i % 5                                     # five idle characters (look around / doze / sniff / ears / watch)
+        animate_bather_idle(rig, first, last, kind=kind, seed=i + 3, step=6)
+        turn = (0.30, 0.04, 0.10, 0.06, 0.18)[kind]     # slow whole-body swing, depends on the character
         for f in range(first, last + 1, 24):
             sec = f / 24.0
-            kf_obj(rig, f, loc=(x, y, -0.016 * sc + 0.0012 * math.sin(sec * 1.3 + ph)),
-                   rot=(0.02 * math.sin(sec * 0.8 + ph), 0.02 * math.sin(sec * 1.0 + ph * 2), yaw0 + 0.08 * math.sin(sec * 0.35 + ph)))
+            kf_obj(rig, f, loc=(x, y, -0.0105 * sc + 0.0012 * math.sin(sec * 1.3 + ph)),
+                   rot=(0.02 * math.sin(sec * 0.8 + ph), 0.02 * math.sin(sec * 1.0 + ph * 2), yaw0 + turn * math.sin(sec * 0.31 + ph)))
+        _ripples(col_fx, f"Bath{i}", (x, y), sc, first, last, seed=i, kind=kind)
         if i % 4 == 0:        # yuzu on the head
             yz = _finish(col_npcs, _yuzu_bm(), f"Yuzu_{i}", [get_matte_material("Mat_Onsen_Yuzu", (0.95, 0.60, 0.08), rough=0.5, bump_str=0.2)], smooth=True)
-            set_child_of_bone(yz, rig, "head", fit_loc=(0.0, -0.006, 0.054), fit_rot_euler=(0, 0, 0))
-        elif i % 4 == 2:      # towel
+            set_child_of_bone(yz, rig, "head", fit_loc=(0.0, crown[1], crown[2] + 0.0014), fit_rot_euler=(0, 0, 0))
+        elif i % 4 == 2:      # folded towel resting on the crown
             bmt = bmesh.new()
-            _box_to_bm(bmt, (0, 0, 0), (0.016, 0.012, 0.005), 0)
+            _box_to_bm(bmt, (0, 0, 0), (0.0095, 0.0068, 0.0024), 0)
             tw = _finish(col_npcs, bmt, f"Towel_{i}", [get_matte_material("Mat_Onsen_Towel", (0.92, 0.92, 0.94), rough=0.9, bump_str=0.4)])
-            set_child_of_bone(tw, rig, "head", fit_loc=(0.0, -0.006, 0.054), fit_rot_euler=(0.1, 0, 0))
+            set_child_of_bone(tw, rig, "head", fit_loc=(0.0, crown[1], crown[2] + 0.0008), fit_rot_euler=(-0.07, 0, 0))
     # a few capybaras lying on the deck / rocks next to the pool
-    for i, (x0, y0, yaw, sc) in enumerate(((1.20, 1.15, 0.6, 1.6), (3.15, 1.0, -2.2, 1.8), (2.95, -1.45, 3.0, 1.5))):
+    for i, (x0, y0, yaw, sc) in enumerate(((1.20, 1.15, 0.6, 1.6), (2.72, 0.38, -2.2, 1.8), (1.25, -1.08, 0.3, 1.5))):
         r, _ = create_realistic_capybara(scene, col_npcs, f"Lie{i}", (x0, y0, 0.0), rot_z=yaw, pose='loaf', scale=sc, tone=(i + 1) % 3,
-                                         hair_count=900, child=3)
+                                         hair_count=10000, child=8)
         animate_realistic_capybara(r, first, last, seed=40 + i, step=12, look=0.5)
 
     # ---------------- big wise capybara (realistic, furry) ----------------
     rig_big, _ = create_realistic_capybara(scene, col_npcs, "Big", (BIG_POS[0], BIG_POS[1], 0.0), rot_z=yaw_for_neg_y(-0.6, -0.3), pose='sit',
-                                           scale=3.4, tone=1, hair_count=3400, child=6)
+                                           scale=3.4, tone=1, hair_count=14000, child=8)
     yaw_big_a = yaw_for_neg_y(-0.6, -0.3)
     yaw_big_b = yaw_for_neg_y(-1.0, 0.0)
     kf_obj(rig_big, 1, loc=(BIG_POS[0], BIG_POS[1], 0.0), rot=(0, 0, yaw_big_a))
@@ -246,10 +257,10 @@ def build_scene_02(hero_lib):
 
     # ---------------- the photographer (a real capybara) + tripod camera ----------------
     PH_YAW = yaw_for_neg_y(1.0, 0.0)
-    PH_POS = (CAM_FRONT[0] - 0.15, CAM_FRONT[1] + 0.02)
-    rig_small, _ = create_realistic_capybara(scene, col_npcs, "Photographer", (0.95, -0.6, 0.0), rot_z=PH_YAW, pose='sit', scale=3.0,
-                                             tone=2, hair_count=2600, child=5)
-    animate_realistic_capybara(rig_small, first, last, seed=21, step=12, look=0.10)
+    PH_POS = (CAM_FRONT[0] - 0.19, CAM_FRONT[1] + 0.02)
+    PH_SCALE = 2.6                                     # a little smaller than the big one, walks upright on real legs
+    rig_small, _ = create_realistic_capybara(scene, col_npcs, "Photographer", (0.95, -0.6, 0.0), rot_z=PH_YAW, pose='stand',
+                                             scale=PH_SCALE, tone=2)
     tri = build_tripod_camera(col_env, "S02_Tripod", (CAM_FRONT[0], CAM_FRONT[1], 0.0), rot_z=math.pi / 2, scale=TRI_S)
     troot = tri["root"]
 
@@ -313,8 +324,8 @@ def build_scene_02(hero_lib):
     pig.idle(561, 880, yaw=pig.face(POOL_C), head_pitch=0.16, head_yaw_amp=0.30)
     cap.idle(561, 880, yaw=cap.face(POOL_C), head_pitch=0.18, happy_hop=False)
     # to the bonsai garden: meet the wise capybara
-    pig.walk(881, 1010, [(2.08, 0.66), (2.12, 0.92)])
-    cap.walk(891, 1020, [(2.30, 0.72), (2.18, 1.08)])
+    pig.walk(881, 1010, [(2.02, 0.66), (2.04, 0.92)])
+    cap.walk(891, 1020, [(2.22, 0.72), (2.08, 1.08)])
     timing.add_event("steps", 881, dur=140)
     pig.idle(1011, 1140, yaw=pig.face(BIG_POS), head_pitch=0.08)
     cap.idle(1021, 1140, yaw=cap.face(BIG_POS), head_pitch=0.10)
@@ -325,33 +336,12 @@ def build_scene_02(hero_lib):
 
     # ---------------- the photo ----------------
     # the little one comes in from the gate, unfolds the tripod, sets the timer, runs into the group
-    def walk_real(rig, pts, f0, f1, yaw_end):
-        import math as _m
-        segs = [(pts[i], pts[i + 1], _m.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])) for i in range(len(pts) - 1)]
-        L = sum(s[2] for s in segs)
-        for k, f in enumerate(range(f0, f1 + 1, 3)):
-            u = (f - f0) / float(f1 - f0)
-            e = u * u * (3 - 2 * u)
-            d = e * L
-            acc = 0.0
-            for a, b, ln in segs:
-                if d <= acc + ln or (a, b, ln) == segs[-1]:
-                    s = min(1.0, max(0.0, (d - acc) / max(ln, 1e-6)))
-                    pos = (a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s)
-                    hd = yaw_for_neg_y(b[0] - a[0], b[1] - a[1])
-                    break
-                acc += ln
-            if u > 0.93:
-                w = (u - 0.93) / 0.07
-                hd = hd + (((yaw_end - hd + _m.pi) % (2 * _m.pi)) - _m.pi) * w
-            bob = 0.0015 * abs(_m.sin(f * 0.35)) * (1.0 if 0 < u < 1 else 0.0)
-            kf_obj(rig, f, loc=(pos[0], pos[1], bob), rot=(0, 0, hd))
     kf_obj(rig_small, 1, loc=(0.95, -0.6, -3.0), rot=(0, 0, 0))
     kf_obj(rig_small, 2159, loc=(0.95, -0.6, -3.0), rot=(0, 0, 0))
     set_key_interp('CONSTANT')
     kf_obj(rig_small, 2160, loc=(GX + 0.05, -0.50, 0.0), rot=(0, 0, yaw_for_neg_y(0.3, 1.0)))
     set_key_interp('BEZIER')
-    walk_real(rig_small, [(GX + 0.05, -0.50), (GX + 0.1, -0.30), (1.10, 0.35), PH_POS], 2161, 2330, PH_YAW)
+    animate_realistic_walk(rig_small, [(GX + 0.05, -0.50), (1.0, -0.28), (1.22, -0.05), (1.26, 0.50), PH_POS], 2161, 2330, PH_YAW, PH_SCALE)
     timing.add_event("steps", 2160, dur=170)
     kf_obj(rig_small, 3600, loc=(PH_POS[0], PH_POS[1], 0.0), rot=(0, 0, PH_YAW))
     # tripod folded -> unfolded
@@ -359,12 +349,14 @@ def build_scene_02(hero_lib):
         kf_obj(troot, f, scale=(TRI_S * max(s, 0.0001),) * 3)
     kf_obj(troot, 1, loc=(CAM_FRONT[0], CAM_FRONT[1], 0.0), rot=(0, 0, math.pi / 2))
     # peeks into the viewfinder, then presses the shutter with a paw
-    for f, v in ((2380, 0.0), (2420, -0.30), (2490, -0.30), (2520, 0.0)):
+    animate_realistic_capybara(rig_small, 2331, 2379, seed=21, step=12, look=0.10)
+    for f, v in ((2380, 0.0), (2420, -0.42), (2490, -0.42), (2520, 0.0)):
         kf_bone(rig_small, "head", f, rot=(v, 0.0, 0.0))
+    animate_realistic_capybara(rig_small, 2532, last, seed=21, step=12, look=0.10)
     for f, v in ((2480, 0.0), (2500, -0.9), (2512, -0.9), (2528, 0.0)):
         kf_bone(rig_small, "arm.L", f, rot=(v, 0.0, 0.0))
     # the group (big wise one, the hero capybara and the pigeon) gathers in front of the lens
-    GROUP = {"pig": (2.14, 1.00), "cap": (2.20, 1.23), "big": BIG_POS}
+    GROUP = {"pig": (2.05, 0.98), "cap": (2.08, 1.25), "big": BIG_POS}
     pig.walk(2480, 2540, [GROUP["pig"]])
     cap.walk(2480, 2540, [GROUP["cap"]])
     yaw_cam = yaw_for_neg_y(-1.0, 0.0)
@@ -373,7 +365,9 @@ def build_scene_02(hero_lib):
     # timer LED blinking faster, then FLASH
     led_mat = tri["led"].data.materials[0]
     FLASH = 2871
-    ems = [n for n in led_mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'][0]
+    PHOTO_HOLD = 120                    # frames the printed photo is shown (5 s @ 24 fps)
+    CHEER = FLASH + 6 + PHOTO_HOLD      # = 2997: first frame after the photo (also in core/cue_sheet.py)
+    ems =[n for n in led_mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'][0]
     set_key_interp('CONSTANT')
     t = 2640
     gap = 28
@@ -397,13 +391,14 @@ def build_scene_02(hero_lib):
     timing.add_event("cup_clink", 2700, dur=10)
     set_key_interp('BEZIER')
     # everybody cheers after the photo
-    for f, a in ((3043, 0.0), (3063, 1.0), (3083, 0.0), (3103, 1.0), (3123, 0.0)):
+    # the photo (frame + caption) stays on screen PHOTO_HOLD frames = 5 s; the cheer starts right after it
+    for f, a in ((CHEER, 0.0), (CHEER + 20, 1.0), (CHEER + 40, 0.0), (CHEER + 60, 1.0), (CHEER + 80, 0.0), (CHEER + 100, 1.0), (CHEER + 120, 0.0)):
         kf_bone(rig_capy, "arm.L", f, rot=(-2.4 * a, 0.0, 0.0))
         kf_bone(rig_capy, "arm.R", f, rot=(-2.4 * a, 0.0, 0.0))
-    pig.idle(2871, 3042, yaw=yaw_cam, head_pitch=0.0)
-    pig.idle(3043, 3140, yaw=yaw_cam, head_pitch=0.05, excited_flap=True)
-    cap.idle(2871, 3042, yaw=yaw_cam, head_pitch=0.0)
-    cap.idle(3043, 3140, yaw=yaw_cam, head_pitch=0.0, happy_hop=True)
+    pig.idle(2871, CHEER - 1, yaw=yaw_cam, head_pitch=0.0)
+    pig.idle(CHEER, 3140, yaw=yaw_cam, head_pitch=0.05, excited_flap=True)
+    cap.idle(2871, CHEER - 1, yaw=yaw_cam, head_pitch=0.0)
+    cap.idle(CHEER, 3140, yaw=yaw_cam, head_pitch=0.0, happy_hop=True)
     # then they all gather round to look at the photo on the camera, final calm
     pig.walk(3141, 3230, [(1.78, 1.10)])
     cap.walk(3141, 3240, [(1.74, 1.30)])
@@ -413,8 +408,8 @@ def build_scene_02(hero_lib):
 
     # photo frame + flash plane glued to the "photo camera" (the tripod's point of view)
     PL = 26.0
-    photo_cam = add_shot(scene, col_cams, "Photo", FLASH, [(FLASH - 1, (1.40, 1.15, 0.15)), (FLASH + 170, (1.42, 1.15, 0.15))],
-                         [(FLASH - 1, (2.45, 1.15, 0.10)), (FLASH + 170, (2.45, 1.15, 0.10))],
+    photo_cam = add_shot(scene, col_cams, "Photo", FLASH, [(FLASH - 1, (1.40, 1.15, 0.15)), (CHEER - 1, (1.42, 1.15, 0.15))],
+                         [(FLASH - 1, (2.45, 1.15, 0.10)), (CHEER - 1, (2.45, 1.15, 0.10))],
                          lens=PL, fstop=10.0, shake=0.0, pullback=1.0, lens_scale=1.0, marker=False)
     bmf = bmesh.new()
     d = 0.16
@@ -454,8 +449,8 @@ def build_scene_02(hero_lib):
     pflash = _finish(col_cams, bmf, "S02_FlashPlane", [get_emissive_material("Mat_FlashWhite", (1.0, 1.0, 1.0), strength=22.0)])
     pflash.parent = photo_cam
     for o, spec in ((pflash, ((1, 0.0001), (FLASH - 1, 0.0001), (FLASH, 1.0), (FLASH + 5, 1.0), (FLASH + 6, 0.0001))),
-                    (pframe, ((1, 0.0001), (FLASH + 5, 0.0001), (FLASH + 6, 1.0), (FLASH + 168, 1.0), (FLASH + 169, 0.0001))),
-                    (cap_o, ((1, 0.0001), (FLASH + 5, 0.0001), (FLASH + 6, 1.0), (FLASH + 168, 1.0), (FLASH + 169, 0.0001)))):
+                    (pframe, ((1, 0.0001), (FLASH + 5, 0.0001), (FLASH + 6, 1.0), (CHEER - 1, 1.0), (CHEER, 0.0001))),
+                    (cap_o, ((1, 0.0001), (FLASH + 5, 0.0001), (FLASH + 6, 1.0), (CHEER - 1, 1.0), (CHEER, 0.0001)))):
         set_key_interp('CONSTANT')
         for f, s in spec:
             kf_obj(o, f, scale=(s,) * 3)
@@ -527,7 +522,7 @@ def build_scene_02(hero_lib):
              [(2001, (2.75, 1.22, 0.35)), (2159, (2.78, 1.22, 0.40))],
              lens=24.0, fstop=6.0, seed=13, **F)
     add_shot(scene, col_cams, "14_SmallArrives", 2160,
-             [(2160, (1.50, 0.45, 0.10)), (2250, (1.55, 0.62, 0.11)), (2330, (1.65, 0.75, 0.12))],
+             [(2160, (1.30, 0.10, 0.12)), (2250, (1.36, 0.24, 0.13)), (2330, (1.40, 0.38, 0.14))],   # south of the fence, clear of the stone lantern
              [(2160, (0.95, -0.35, 0.05)), (2250, (1.10, 0.15, 0.05)), (2330, (1.25, 0.95, 0.07))],
              lens=28.0, fstop=5.0, seed=14, **S)
     add_shot(scene, col_cams, "15_Tripod", 2331,
@@ -539,12 +534,13 @@ def build_scene_02(hero_lib):
              [(2521, (2.3, 1.1, 0.13)), (2680, (2.3, 1.18, 0.14))],
              lens=26.0, fstop=6.0, seed=16, pullback=1.0, lens_scale=0.95, shake=0.0010)
     add_shot(scene, col_cams, "17_LensLED", 2681,
-             [(2681, (1.58, 1.08, 0.33)), (2780, (1.55, 1.09, 0.33)), (2860, (1.52, 1.10, 0.32))],
-             [(2681, (1.31, 1.19, 0.30)), (2860, (1.31, 1.19, 0.30))],
+             # lowered to the tripod's height: the lens / LED (z 0.185) are in the middle of the frame, not the wall behind
+             [(2681, (1.58, 1.08, 0.225)), (2780, (1.55, 1.09, 0.22)), (2860, (1.52, 1.10, 0.215))],
+             [(2681, (1.30, 1.19, 0.188)), (2860, (1.30, 1.19, 0.188))],
              lens=40.0, fstop=3.5, seed=17, pullback=1.0, lens_scale=1.0, shake=0.0006)
-    add_shot(scene, col_cams, "18_Cheer", FLASH + 172,
-             [(FLASH + 172, (1.15, 0.55, 0.18)), (3100, (1.18, 0.62, 0.18)), (3140, (1.20, 0.66, 0.18))],
-             [(FLASH + 172, (2.3, 1.15, 0.14)), (3140, (2.3, 1.15, 0.15))],
+    add_shot(scene, col_cams, "18_Cheer", CHEER,
+             [(CHEER, (1.15, 0.55, 0.18)), (3100, (1.18, 0.62, 0.18)), (3140, (1.20, 0.66, 0.18))],
+             [(CHEER, (2.3, 1.15, 0.14)), (3140, (2.3, 1.15, 0.15))],
              lens=28.0, fstop=6.0, seed=18, **S)
     add_shot(scene, col_cams, "19_LookAtPhoto", 3141,
              [(3141, (2.1, 0.75, 0.12)), (3240, (2.05, 0.72, 0.13)), (3300, (2.0, 0.70, 0.14))],
@@ -569,3 +565,69 @@ def _yuzu_bm():
     for v in ret["verts"]:
         v.co.z *= 0.85
     return bm
+
+
+def _wave_mesh(n_ang=40, n_rad=14, crests=3.0):
+    """Unit-radius disc, height 1 at the crests: a packet of `crests` circular crests under a smooth envelope
+    (a ring wave as seen after a splash).  The height is >= 0 (the mesh floats just on the water plane)."""
+    bm = bmesh.new()
+    rows = []
+    for j in range(n_rad + 1):
+        r = j / float(n_rad)
+        env = math.sin(math.pi * r) ** 1.2 * (1.0 - 0.45 * r)
+        h = env * 0.5 * (1.0 + math.cos(2 * math.pi * crests * (r - 0.55)))
+        rows.append([bm.verts.new((r * math.cos(2 * math.pi * k / n_ang), r * math.sin(2 * math.pi * k / n_ang), h)) for k in range(n_ang)])
+    for j in range(n_rad):
+        for k in range(n_ang):
+            bm.faces.new([rows[j][k], rows[j][(k + 1) % n_ang], rows[j + 1][(k + 1) % n_ang], rows[j + 1][k]])
+    return bm
+
+
+def _ripples(col, name, xy, sc, f0, f1, seed=0, kind=0):
+    """Water waves after a bather moves.  Physics-flavoured but cheap (no simulation, no extra geometry in the water):
+    each movement launches a ring wave (a crest mesh floating on the water that only shows its sloped flanks):
+      * a SMALL movement: one weak crest, short range, dies within ~1.5 s (damping);
+      * a BIG movement: a packet of crests with larger amplitude, it runs much further and lasts ~4 s, the energy
+        spreading over the growing circle (amplitude ~ 1/sqrt(r)).
+    Emission times are random per animal (doze = rare, watcher = often), nothing pulses in sync."""
+    from core.materials import get_water_wave_material
+    rnd = random.Random(1000 + seed * 7)
+    R0 = 0.045 * sc
+    gap = {0: (80, 220), 1: (220, 440), 2: (100, 260), 3: (120, 320), 4: (70, 200)}[kind % 5]
+    ev, e = [], f0 + rnd.randint(0, 220)
+    while e < f1 - 20:
+        big = rnd.random() < 0.22
+        ev.append((e, big))
+        e += rnd.randint(*gap) + (60 if big else 0)
+    rings = []
+    for k in range(2):
+        ring = _finish(col, _wave_mesh(), f"Wave_{name}_{k}", [get_water_wave_material()])
+        ring.location = (xy[0], xy[1], WATER_Z + 0.0004)
+        ring.visible_shadow = False
+        ring.scale = (R0, R0, 0.0001)
+        ring.color = (1.0, 1.0, 1.0, 0.0)
+        ring.keyframe_insert("scale", frame=timing.T(f0))
+        ring.keyframe_insert("color", frame=timing.T(f0))
+        rings.append(ring)
+    for n, (e, big) in enumerate(ev):
+        ring = rings[n % 2]
+        m = rnd.uniform(1.0, 1.5) if big else rnd.uniform(0.3, 0.6)         # strength of the movement
+        D = 100 if big else 38                                              # life of the wave (frames)
+        reach = (3.4 if big else 1.7) * m ** 0.3                            # final radius / start radius
+        for i in range(0, 6):
+            u = i / 5.0
+            fr = e + int(D * u)
+            if fr > f1:
+                break
+            r = R0 * (1.0 + (reach - 1.0) * (1 - (1 - u) ** 1.8))           # fast start, slows down
+            amp = 0.0075 * sc * m * (1.0 / math.sqrt(r / R0)) * math.exp(-u * (2.6 if big else 3.4))
+            al = min(1.0, u * 10.0) * (1.0 - u) ** (0.8 if big else 1.4)
+            ring.scale = (r, r, max(amp, 0.00005))
+            ring.keyframe_insert("scale", frame=timing.T(fr))
+            ring.color = (1.0, 1.0, 1.0, al)
+            ring.keyframe_insert("color", frame=timing.T(fr))
+        ring.scale = (R0, R0, 0.0001)
+        ring.color = (1.0, 1.0, 1.0, 0.0)
+        if e + D + 1 <= f1:
+            ring.keyframe_insert("scale", frame=timing.T(e + D + 1))
+            ring.keyframe_insert("color", frame=timing.T(e + D + 1))

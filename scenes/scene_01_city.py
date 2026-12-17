@@ -14,7 +14,7 @@ from core.materials import (
 )
 from core.animation import (
     animate_pigeon_walk, animate_capybara_walk, animate_pigeon_idle, animate_capybara_idle,
-    animate_camera_sequence, pose_pigeon_seated, pose_capybara_seated,
+    animate_camera_sequence, pose_pigeon_seated, pose_capybara_seated, animate_board_walk, turn_in_place,
 )
 from core.fx import create_falling_snow_system, create_steam_volume_box
 from core.terrain import GroundSampler, snow_drift, heightfield, mountain_range, fbm
@@ -23,7 +23,10 @@ from assets.props_shared import (
     build_billboard, build_chinese_lantern, build_garland_string, build_beijing_taxi,
     build_street_lamp, build_snow_bench, paint_sign_texture, _box_to_bm,
 )
-from assets.people import build_person, animate_driver, random_person, animate_person_walk
+from assets.people import (build_person, animate_driver, random_person, animate_person_walk, animate_person_patrol,
+                           animate_person_standing)
+from assets import crowd_plan
+from scenes.scene_01_shots import SHOTS
 from core.continuity import TAXI_SCALE, door_closeup
 from core.camera import add_shot
 from assets.props_extra import (
@@ -237,11 +240,12 @@ def _build_dressing(col, ground):
     gz = ground.z(-1.29, 0.95)
     build_snow_bench(col, "Sidewalk_Bench", (-1.29, 0.95, gz), rot_z=math.pi * 0.5)
     # ---- ski-trip billboard on the left pavement (poster faces +Y, towards the heroes)
-    bgz = ground.z(-1.17, -1.08)
-    build_billboard(col, location=(-1.17, -1.08, bgz), rot_z=math.pi)
+    BB_X, BB_Y = -(WALK_X1 + ROAD_HW) / 2, -1.40   # centre of the left pavement, in the gap between TEA HOUSE (y -1.65) and BAKERY (y -0.95)
+    bgz = ground.z(BB_X, BB_Y)
+    build_billboard(col, location=(BB_X, BB_Y, bgz), rot_z=math.pi)
     # ---- little things: snowmen, bins, planters
-    build_snowman(col, "Snowman_1", (1.17, -0.50, ground.z(1.17, -0.50)), rot=0.5, scale=1.9)
-    build_snowman(col, "Snowman_Kid", (1.25, -0.38, ground.z(1.25, -0.38)), rot=0.2, scale=1.2)
+    build_snowman(col, "Snowman_1", (1.36, -0.50, ground.z(1.36, -0.50)), rot=0.5, scale=1.9)
+    build_snowman(col, "Snowman_Kid", (1.42, -0.34, ground.z(1.42, -0.34)), rot=0.2, scale=1.2)
     for i, (bx, by) in enumerate(((-1.37, -0.12), (1.35, 0.98), (-1.35, 1.55), (1.35, -1.30))):
         build_trash_bin(col, f"Bin_{i}", (bx, by, ground.z(bx, by)), rot=i)
     for i, (px, py) in enumerate(((-1.39, 0.28), (1.39, 0.52), (-1.39, -1.52), (1.39, 2.46))):
@@ -380,26 +384,26 @@ def build_scene_01(hero_lib):
     yaw_to_taxi = yaw_for_neg_y(TAXI_STOP[0] - pigeon_pos[0], TAXI_STOP[1] - pigeon_pos[1])
     animate_pigeon_idle(rig_pigeon, 561, 690, pigeon_pos, yaw_to_taxi, head_pitch=0.04, **G)
     animate_capybara_idle(rig_capy, 561, 690, capy_pos, yaw_to_taxi, head_pitch=0.04, **G)
+    for rig_, pos_ in ((rig_pigeon, pigeon_pos), (rig_capy, capy_pos)):      # turn towards the taxi instead of snapping
+        turn_in_place(rig_, 561, 600, (pos_[0], pos_[1], ground.z(pos_[0], pos_[1], default=pos_[2])), yaw_bb, yaw_to_taxi)
     door_y = TAXI_STOP[1] + 0.095 * T                    # middle of the door opening
     curb_x = -1.06
     cz = ground.z(curb_x, door_y)
-    animate_capybara_walk(rig_capy, 691, 770, [capy_pos, (-1.15, -0.40, 0), (-1.08, door_y - 0.05, 0), (curb_x, door_y, 0)], **G)
-    animate_pigeon_walk(rig_pigeon, 712, 800, [pigeon_pos, (-1.12, -0.34, 0), (-1.09, door_y + 0.02, 0), (curb_x - 0.06, door_y + 0.05, 0)], **G)
+    last_c = animate_capybara_walk(rig_capy, 691, 770, [capy_pos, (-1.17, -0.40, 0), (-1.13, door_y - 0.04, 0), (curb_x, door_y, 0)], start_yaw=yaw_to_taxi, **G)
+    last_p = animate_pigeon_walk(rig_pigeon, 704, 780, [pigeon_pos, (-1.15, -0.32, 0), (-1.16, door_y - 0.02, 0), (curb_x - 0.04, door_y + 0.05, 0)], start_yaw=yaw_to_taxi, **G)
     seat_z = 0.073 * T
     seat_y = TAXI_STOP[1] + 0.066 * T
     capy_seat = (TAXI_STOP[0] + 0.040 * T, seat_y, seat_z - 0.004)
     pig_seat = (TAXI_STOP[0] - 0.035 * T, seat_y + 0.004, seat_z + 0.002)
-    set_key_interp('BEZIER')
-    for rig, a, b, f0, f1, arc in ((rig_capy, (curb_x, door_y, cz), capy_seat, 772, 800, 0.07),
-                                   (rig_pigeon, (curb_x - 0.06, door_y + 0.05, cz), pig_seat, 802, 832, 0.09)):
-        for k in range(0, f1 - f0 + 1, 2):
-            u = k / (f1 - f0)
-            e = u * u * (3 - 2 * u)
-            p = (a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e,
-                 a[2] + (b[2] - a[2]) * e + math.sin(math.pi * e) * arc)
-            kf_obj(rig, f0 + k, loc=p, rot=(0, 0, 0.0))
-    pose_capybara_seated(rig_capy, 800, lean=0.05)
-    pose_pigeon_seated(rig_pigeon, 832, lean=0.10)
+    # they climb in on foot: turn to the door, step up on to the floor, cross it, step up on to the seat, sit down
+    door_yaw = yaw_for_neg_y(capy_seat[0] - curb_x, 0.0)            # towards the taxi (+X)
+    floor_z = TAXI_STOP[2] + 0.038 * T                                # floor pan of the taxi
+    entry_x = TAXI_STOP[0] - 0.070 * T
+    fe_c = animate_board_walk(rig_capy, 'capy', 771, last_c[:3], (entry_x, door_y, floor_z), (capy_seat[0] - 0.05, capy_seat[1], floor_z),
+                              capy_seat, last_c[3], door_yaw, 0.0, seat_lean=0.05)
+    fe_p = animate_board_walk(rig_pigeon, 'pigeon', 781, last_p[:3], (entry_x, door_y, floor_z), (pig_seat[0] - 0.045, pig_seat[1], floor_z),
+                              pig_seat, last_p[3], door_yaw, 0.0, seat_lean=0.10)
+    print("BOARD_END", fe_c, fe_p)
     timing.add_event("steps", 691, dur=140)
     parked = Matrix.LocRotScale(Vector(TAXI_STOP), None, Vector((T,) * 3))
     for rig in (rig_capy, rig_pigeon):
@@ -408,7 +412,7 @@ def build_scene_01(hero_lib):
         con.target = root
         con.inverse_matrix = parked.inverted()
         kf_constraint(rig, "RideTaxi", 1 - off, 0.0)
-        kf_constraint(rig, "RideTaxi", 836, 1.0)
+        kf_constraint(rig, "RideTaxi", (fe_c if rig is rig_capy else fe_p) + 1, 1.0)
 
     # ---------------- life: traffic in four lanes, parked cars at both curbs ----------------
     CS = 1.2
@@ -422,14 +426,16 @@ def build_scene_01(hero_lib):
         build_car(col_life, f"S01_Parked_{i}", (px, py, 0.0), rz, body_srgb=srgb, scale=CS, van=van)
 
     def traffic(i, x, c0, c1, y0, y1, srgb, van=False, full_street=False):
-        if full_street:                      # keep the speed, but drive the whole street (no stopping mid-road)
-            sp = abs(y1 - y0) / float(c1 - c0)
-            ya, yb = (-8.5, 12.5) if y1 > y0 else (12.5, -8.5)
-            c0, c1 = int(c0 - abs(ya - y0) / sp), int(c1 + abs(yb - y1) / sp)
-            y0, y1 = ya, yb
+        """Same speed as the plan (y0 at c0 .. y1 at c1), but the route is extended to the facades that close the
+        street (y = +14.0 / -10.0): the car appears / disappears INSIDE the building row, never in the open street."""
+        mid = (c0 + c1) // 2
+        sp = abs(y1 - y0) / float(c1 - c0)
+        ya, yb = (-10.0, 14.0) if y1 > y0 else (14.0, -10.0)
+        c0, c1 = int(c0 - abs(ya - y0) / sp), int(c1 + abs(yb - y1) / sp)
+        y0, y1 = ya, yb
         c = build_car(col_life, f"S01_Traffic_{i}", (x, y0, 0.0), 0.0 if y1 < y0 else math.pi, body_srgb=srgb, scale=CS, van=van)
         drive_vehicle(c, [(c0, (x, y0, 0.0)), ((c0 + c1) // 2, (x, (y0 + y1) / 2, 0.0)), (c1, (x, y1, 0.0))], scale=CS, wheel_radius=0.030, hide_outside=True)
-        timing.add_event("car_pass", (c0 + c1) // 2 - 40, dur=110)
+        timing.add_event("car_pass", mid - 40, dur=110)
     traffic(0, LANE_S[0], -1140, -840, 12.5, -8.5, (0.30, 0.55, 0.40))
     traffic(1, LANE_N[0], -1000, -700, -8.5, 12.5, (0.85, 0.72, 0.20), True)
     traffic(2, LANE_S[1], -760, -520, 12.5, -8.5, (0.55, 0.30, 0.50))
@@ -441,32 +447,19 @@ def build_scene_01(hero_lib):
     traffic(8, LANE_S[0], 380, 700, 12.5, -8.5, (0.30, 0.40, 0.65))
     traffic(9, LANE_N[0], 760, 1060, -8.5, 12.5, (0.25, 0.55, 0.50), True)
 
-    # ---------------- pedestrians (ordinary people!) ----------------
-    ped = random.Random(77)
-    walkers = [  # (x, y0, y1, first frame)
-        (1.22, 11.5, 5.0, -1140), (1.15, 1.0, 8.0, -1000), (1.30, 6.0, 0.5, -850), (1.12, -6.5, -1.0, -800),
-        (1.25, 3.0, -3.5, -560), (1.18, -2.0, 4.0, -400), (1.30, 9.0, 3.5, -250), (1.10, 0.0, -5.0, -100),
-        (1.25, -4.0, 2.0, 150), (1.20, 5.5, -1.0, 420), (1.12, 8.0, 2.0, 650),
-        (-1.30, 11.0, 4.0, -1100), (-1.12, 3.5, 10.5, -950), (-1.34, -8.0, -2.2, -1000), (-1.14, -2.4, -7.0, -760),
-        (-1.28, 9.0, 2.0, -600), (-1.30, -3.0, -8.0, -300), (-1.10, 8.0, 2.0, 0), (-1.35, 2.0, 8.0, 250),
-    ]
-    for k, (x, y0, y1, f0) in enumerate(walkers):
-        pr = random_person(col_life, f"S01_Ped_{k}", ped, pose="stand", scale=PERSON_SCALE * ped.uniform(0.94, 1.06))
-        f1 = f0 + int(abs(y1 - y0) / 0.0095)
-        pts = [(x + 0.035 * math.sin(j * 1.7 + k), y0 + (y1 - y0) * j / 6.0) for j in range(7)]
-        animate_person_walk(pr, ground, pts, f0, f1, step=2, hide_outside=True)
-        if k % 3 == 0:
-            timing.add_event("steps", f0, dur=f1 - f0)
-    chat = [(1.36, 2.35, math.pi / 2), (1.36, 2.52, math.pi / 2 + 3.14), (-1.38, 6.1, -math.pi / 2), (-1.38, 6.26, -math.pi / 2 + 3.14),
-            (1.34, 7.4, math.pi / 2), (1.34, 7.56, math.pi / 2 + 3.14), (-1.36, -4.1, -math.pi / 2), (1.36, -3.1, math.pi / 2),
-            (-1.33, 0.95, -math.pi / 2 + 0.3), (-1.33, 1.12, -math.pi / 2 + 3.4)]
-    for k, (x, y, yaw) in enumerate(chat):
-        pr = random_person(col_life, f"S01_Chat_{k}", ped, pose="stand", scale=PERSON_SCALE)
+    # ---------------- people: a FIXED roster with a movement plan (assets/crowd_plan.py) ----------------
+    # nobody is created / deleted / hidden during the film: patrols walk a lane of the pavement, stop at a shop window,
+    # turn and walk back for ever; pairs chat, singles look into the windows.  Checked by tools/crowd_check.py.
+    patrols, statics, _rep = crowd_plan.build_plan(SHOTS)
+    F0, F1 = crowd_plan.F0, crowd_plan.F1
+    for k, pt in enumerate(patrols):
+        pr = build_person(col_life, f"S01_Ped_{k}", pose="stand", scale=PERSON_SCALE * (0.96 + 0.02 * (k % 5)), **crowd_plan.outfit(k))
+        animate_person_patrol(pr, ground, pt, F0, F1, step=2, seed=k * 1.7)
+    for k, (x, y, yaw, kind) in enumerate(statics):
+        pr = build_person(col_life, f"S01_Stand_{k}", pose="stand", scale=PERSON_SCALE * (0.97 + 0.02 * (k % 4)),
+                          **crowd_plan.outfit(len(patrols) + k))
         pr["root"].location = (x, y, ground.z(x, y))
-        pr["root"].rotation_euler = (0, 0, yaw)
-        for f in range(-1151, 1010, 48):
-            kf_obj(pr["arm_L"], f, rot=(-0.25 * math.sin(f * 0.04 + k), 0, 0.1))
-            kf_obj(pr["arm_R"], f, rot=(0.1, 0, -0.1 - 0.1 * math.sin(f * 0.05 + k)))
+        animate_person_standing(pr, F0, F1, yaw, seed=k * 2.3, chat=(kind == "chat"))
 
     birds = []
     for i in range(7):
@@ -477,46 +470,17 @@ def build_scene_01(hero_lib):
                      (-60, (-0.6 + ox, -0.9 - oy, 1.35 + oz)), (30, (-1.8 + ox, -2.6 - oy, 1.6 + oz))], flap_hz=6 + 0.4 * i)
         birds.append(b)
 
-    # ---------------- cameras: many short, calm shots (3-5 s) ----------------
+    # ---------------- cameras: eleven long moves (scenes/scene_01_shots.py), few cuts ----------------
     K = dict(pullback=1.0, lens_scale=1.0)
-    markers = []
-
-    def shot(f0, f1, ca, cb, ta, tb, lens=30.0, lens_b=None, fstop=6.0, seed=0, shake=0.0010, clamp=True):
+    for sh in SHOTS:
         kw = dict(K)
-        if clamp:
+        if sh.get("clamp", True):
             kw["clamp"] = {'x': (-1.44, 1.44)}
-        return add_shot(scene, col_cams, f"{f0}", f0, [(f0, ca), (f1, cb)], [(f0, ta), (f1, tb)], lens=lens, fstop=fstop,
-                        lens_keys=[(f0, lens), (f1, lens_b or lens)], shake=shake, seed=seed or (abs(f0) % 97 + 3), name=f"S01_{f0}", **kw)
-    # prologue: the street comes to life
-    shot(-1151, -1048, (1.30, 11.5, 0.30), (1.28, 10.8, 0.28), (0.0, 4.5, 0.25), (0.0, 4.2, 0.25), 24)
-    shot(-1047, -944, (-1.28, 7.0, 0.12), (-1.28, 6.4, 0.12), (-0.9, 2.5, 0.15), (-0.9, 2.3, 0.15), 30)
-    shot(-943, -840, (1.25, 7.0, 0.12), (1.25, 6.4, 0.13), (0.0, 4.0, 0.55), (0.0, 3.4, 0.62), 22)
-    shot(-839, -736, (1.20, 3.2, 0.14), (1.20, 2.4, 0.14), (-1.55, 1.4, 0.30), (-1.55, 0.8, 0.30), 34)
-    shot(-735, -632, (1.15, -2.5, 0.06), (1.15, -3.0, 0.06), (0.3, -5.0, 0.09), (0.3, -5.4, 0.09), 40)
-    shot(-631, -528, (-1.25, -1.6, 0.13), (-1.25, -2.2, 0.13), (1.65, -1.3, 0.30), (1.65, -1.8, 0.30), 34)
-    shot(-527, -424, (0.8, 9.5, 1.5), (0.4, 7.5, 1.1), (0.0, 3.0, 0.25), (0.0, 2.6, 0.25), 26)
-    shot(-423, -320, (-1.08, 4.5, 0.16), (-1.08, 3.8, 0.16), (-1.35, 1.0, 0.18), (-1.35, 0.6, 0.18), 32)
-    shot(-319, -288, (-0.55, 1.6, 0.35), (-0.70, 1.2, 0.30), (-1.2, -0.5, 0.12), (-1.2, -0.5, 0.11), 28)
-    # the heroes wait in front of the ski-trip billboard
-    shot(-287, -190, (-0.40, 1.1, 0.40), (-0.75, 0.7, 0.26), (-1.2, -0.50, 0.10), (-1.2, -0.50, 0.10), 30, fstop=5.0)
-    shot(-189, -90, (-0.85, -0.05, 0.10), (-0.90, -0.15, 0.09), (-1.22, -0.50, 0.07), (-1.22, -0.50, 0.07), 42, fstop=4.0)
-    shot(-89, 10, (-0.80, -1.5, 0.07), (-0.82, -1.3, 0.08), (-1.17, -1.08, 0.45), (-1.17, -1.0, 0.40), 26)
-    shot(11, 110, (-0.70, 0.40, 0.10), (-0.90, 0.10, 0.10), (-1.22, -0.50, 0.08), (-1.22, -0.50, 0.08), 36, fstop=4.5)
-    shot(111, 260, (-1.28, 0.90, 0.10), (-1.30, 0.70, 0.10), (-0.2, -3.5, 0.12), (-0.2, -4.0, 0.12), 28)
-    shot(261, 390, (-0.95, -0.02, 0.10), (-0.99, -0.10, 0.11), (-1.19, -0.84, 0.17), (-1.19, -0.92, 0.22), 26, lens_b=30, fstop=5.0)
-    shot(391, 520, (-1.05, -0.86, 0.075), (-1.10, -0.80, 0.08), (-1.23, -0.50, 0.075), (-1.21, -0.50, 0.09), 40, lens_b=48, fstop=4.0)
-    shot(521, 640, (-1.30, 1.6, 0.16), (-1.28, 1.1, 0.18), (-0.5, 2.0, 0.14), (-0.6, 0.9, 0.14), 30)
-    shot(641, 760, (-1.30, 0.55, 0.18), (-1.28, 0.15, 0.18), (-0.7, 0.1, 0.14), (-0.78, -0.28, 0.12), 28, fstop=5.0)
-    shot(761, 855, (-1.35, -0.70, 0.17), (-1.32, -0.62, 0.20), (-0.93, -0.20, 0.10), (-0.85, -0.22, 0.13), 30, fstop=4.5)
-
-    # ---- final shot: the door closes, the camera pushes in until only red metal and the door handle fill the frame
-    def tl(lx, ly, lz):
-        return (TAXI_STOP[0] + lx * T, TAXI_STOP[1] + ly * T, TAXI_STOP[2] + lz * T)
-    cam_end, tgt_end = door_closeup(TAXI_STOP, T)
-    shot(856, 1008, tl(-0.48, -0.10, 0.11), cam_end, tl(-0.10, 0.06, 0.09), tgt_end, 30, fstop=11.0, seed=5, shake=0.0004, clamp=False)
-    cam5 = [o for o in col_cams.objects if o.name == "S01_Cam_856" or o.name.endswith("Cam_856")]
-    for o in col_cams.objects:                       # the last shot shifts focus gently: keep the cut clean
-        pass
+        if sh.get("fstop_keys"):
+            kw["fstop_keys"] = sh["fstop_keys"]
+        add_shot(scene, col_cams, f"{sh['f0']}", sh["f0"], sh["cam"], sh["tgt"], lens=sh["lens"][0][1], fstop=sh["fstop"],
+                 lens_keys=sh["lens"], shake=sh.get("shake", 0.0010), seed=sh.get("seed") or (abs(sh["f0"]) % 97 + 3),
+                 name=f"S01_{sh['f0']}", **kw)
 
     cams = sorted([m for m in scene.timeline_markers], key=lambda m: m.frame)
     scene.camera = cams[0].camera

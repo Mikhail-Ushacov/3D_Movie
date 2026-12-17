@@ -28,7 +28,7 @@ if "big" in names:
 if "loaf" in names and hasattr(cn, "create_realistic_loaf_capybara"):
     r = cn.create_realistic_loaf_capybara(sc, col, "L1", (-0.5, 0, 0), rot_z=0.0)
     objs.append(("loaf", r, (-0.5, -0.30, 0.09), (-0.5, 0, 0.03)))
-for pose, base_x in (("sit", 1.0), ("loaf", -1.0), ("stand", 2.0)):
+for pose, base_x in (("sit", 1.0), ("loaf", -1.0), ("stand", 2.0), ("bath", -2.0)):
     if pose in names:
         r, o = cn.create_realistic_capybara(sc, col, "R_" + pose, (base_x, 0, 0), rot_z=0.0, pose=pose)
         objs.append((pose, o, (base_x - 0.06, -0.20, 0.07 if pose != "sit" else 0.09), (base_x, 0, 0.032 if pose != "sit" else 0.045)))

@@ -605,9 +605,11 @@ def build_cocoa_cup(col, name, loc, rot_z=0.0, srgb=(0.86, 0.30, 0.22)):
 
 
 # ------------------------------------------------------------------ gondola cabin (closed)
-def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10)):
+def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False):
     """Closed 4-seat gondola cabin 0.34 x 0.26 x 0.24.  Origin = floor centre (top of floor).  Hanger goes up to z=0.43.
-    Bench along the back wall (-Y), big glass at the front (+Y) and the sides.  Returns (root_obj, door_obj)."""
+    Bench along the back wall (-Y), big glass at the front (+Y) and the sides.  Returns (root_obj, door_obj).
+    tight=True: every part touches its neighbours (sill / header rails between the posts, the glass runs from sill to header and into the
+    posts, the bench sits on the floor and against the back wall, the door panels fit between the posts and under the header)."""
     bm = bmesh.new()
     W, D, H = 0.34, 0.26, 0.24
     # materials: 0 paint, 1 steel, 2 wood bench, 3 glass, 4 warm light, 5 dark trim
@@ -624,15 +626,32 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10)):
     _box_to_bm(bm, (0, 0, 0.335), (0.012, 0.012, 0.19), 1)                            # hanger
     _box_to_bm(bm, (0, 0, 0.43), (0.05, 0.025, 0.018), 1)
     _box_to_bm(bm, (0, -0.03, H + 0.03), (0.016, 0.016, 0.014), 1)
-    # bench + cushion
-    _box_to_bm(bm, (0, -D / 2 + 0.050, 0.030), (W - 0.04, 0.085, 0.040), 2)
-    _box_to_bm(bm, (0, -D / 2 + 0.014, 0.090), (W - 0.04, 0.014, 0.080), 2)
-    # glass: front, sides, back upper
-    _box_to_bm(bm, (0, D / 2 - 0.002, 0.155), (W - 0.03, 0.004, 0.155), 3)
-    for sx in (-W / 2 + 0.002, W / 2 - 0.002):
-        _box_to_bm(bm, (sx, 0, 0.155), (0.004, D - 0.03, 0.155), 3)
-    # inside strip light
-    _box_to_bm(bm, (0, 0, H - 0.004), (W - 0.06, 0.012, 0.004), 4)
+    if tight:
+        # bench: a solid block standing on the floor, its back cushion against the back wall (inner face at -D/2 + 0.004)
+        _box_to_bm(bm, (0, -D / 2 + 0.004 + 0.0425, 0.025), (W - 0.04, 0.085, 0.050), 2)
+        _box_to_bm(bm, (0, -D / 2 + 0.004 + 0.007, 0.090), (W - 0.04, 0.014, 0.080), 2)
+        # rails: sill on top of the lower walls, header under the roof, between / into the posts
+        for sy in (-D / 2 + 0.008, D / 2 - 0.008):
+            _box_to_bm(bm, (0, sy, 0.0725), (W - 0.016, 0.016, 0.005), 0)                  # front / back sill
+            _box_to_bm(bm, (0, sy, H - 0.008), (W - 0.016, 0.016, 0.016), 0)               # front / back header
+        for sx in (-W / 2 + 0.008, W / 2 - 0.008):
+            _box_to_bm(bm, (sx, 0, 0.0725), (0.016, D - 0.016, 0.005), 0)                  # side sills
+            _box_to_bm(bm, (sx, 0, H - 0.008), (0.016, D - 0.016, 0.016), 0)               # side headers
+        # glass: from the sill to the header (overlapping both) and between the posts
+        _box_to_bm(bm, (0, D / 2 - 0.008, 0.1525), (W - 0.016, 0.004, H - 0.016 - 0.0725 + 0.006), 3)
+        for sx in (-W / 2 + 0.008, W / 2 - 0.008):
+            _box_to_bm(bm, (sx, 0, 0.1525), (0.004, D - 0.016, H - 0.016 - 0.0725 + 0.006), 3)
+        _box_to_bm(bm, (0, 0, H - 0.002), (W - 0.06, 0.012, 0.004), 4)                      # strip light touching the roof
+    else:
+        # bench + cushion
+        _box_to_bm(bm, (0, -D / 2 + 0.050, 0.030), (W - 0.04, 0.085, 0.040), 2)
+        _box_to_bm(bm, (0, -D / 2 + 0.014, 0.090), (W - 0.04, 0.014, 0.080), 2)
+        # glass: front, sides, back upper
+        _box_to_bm(bm, (0, D / 2 - 0.002, 0.155), (W - 0.03, 0.004, 0.155), 3)
+        for sx in (-W / 2 + 0.002, W / 2 - 0.002):
+            _box_to_bm(bm, (sx, 0, 0.155), (0.004, D - 0.03, 0.155), 3)
+        # inside strip light
+        _box_to_bm(bm, (0, 0, H - 0.004), (W - 0.06, 0.012, 0.004), 4)
     mats = [get_matte_material(name + "_Paint", rgb, rough=0.35, coat=0.5),
             get_matte_material("Mat_Lift_Metal", (0.18, 0.20, 0.24), rough=0.35, metallic=0.85),
             get_wood_material("Mat_Gondola_Bench", (0.45, 0.28, 0.16), (0.62, 0.40, 0.24)),
@@ -642,7 +661,8 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10)):
     obj = _finish(col, bm, name, mats, smooth=False)
     # sliding doors on both side walls (parented; GONDOLA_DOORS[name] = [(panel, closed_y, open_y)])
     doors = []
-    pw, ph, pz0 = 0.12, 0.20, 0.115
+    pw, ph, pz0 = (0.112, 0.21, 0.117) if tight else (0.12, 0.20, 0.115)
+    yc_ = 0.058 if tight else 0.06
     for sx in (-1, 1):
         for sy in (-1, 1):
             dbm = bmesh.new()
@@ -655,8 +675,8 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10)):
                             [get_matte_material(name + "_Paint", rgb, rough=0.35, coat=0.5),
                              get_glass_material("Mat_Gondola_Glass", (0.80, 0.90, 0.96), rough=0.04, trans=0.9, alpha=0.18)], smooth=False)
             panel.parent = obj
-            panel.location = (sx * (W / 2 + 0.007), sy * 0.06, pz0)
-            doors.append((panel, sx * (W / 2 + 0.007), sy * 0.06, sy * 0.118, pz0))
+            panel.location = (sx * (W / 2 + 0.007), sy * yc_, pz0)
+            doors.append((panel, sx * (W / 2 + 0.007), sy * yc_, sy * 0.118, pz0))
     GONDOLA_DOORS[obj.name] = doors
     return obj
 

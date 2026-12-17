@@ -4,16 +4,19 @@
  946-1300   summit: the heroes step out, wind and big flakes, the capybara takes a snowboard, the pigeon skis and poles
  1300-2350  together down the upper slope (big turns)
  2350-3300  they split at a fork: camera alternates between them (jumps, spin, moguls)
- 3300-3700  the big kicker: the capybara flips OVER the pigeon, who waits in the landing zone
- 3700-5300  split again - they come down to the village from different sides
- 5300-6000  reunion at the foot, camera rises toward the village lights (dusk) -> scene 6
+
+ 3300-3740  the two lines run side by side again (the merge at ~3740)
+ 3740-4900  split: capybara (red piste) and pigeon (orange piste) take their own zig-zags, meet at the "arch": a big snow
+            trapezoid with a round groove - the pigeon rides through the groove, the capybara flips over it (slow motion)
+ 4900-5330  both ride on to the end of the slope and pass the finish gate one after another
+ 5330-6000  reunion at the foot, camera rises toward the village lights (dusk) -> scene 6
 """
 import math
 import random
 import numpy as np
 import bpy
 import bmesh
-from mathutils import Vector, Matrix, Euler
+from mathutils import Vector, Matrix, Euler, Quaternion
 
 from core.compat import (
     make_collection, build_sky_world, configure_scene_base, finalize_mesh,
@@ -53,10 +56,20 @@ T0 = _sc([(0, -3), (0.5, -8), (-1.5, -14), (-4, -20), (-3, -27), (0, -33), (2.5,
 A = _sc([(3.5, -45), (1, -50), (-3, -55), (-6.5, -60), (-8, -66), (-6, -71), (-3, -75), (0, -79)])
 B = _sc([(3.5, -45), (6, -50), (8.5, -56), (8, -62), (6, -68), (4, -73), (2, -77), (0, -79)])
 T1 = _sc([(0, -79), (0, -84), (0, -90), (-1, -93)])
-C = _sc([(-1, -93), (-4, -97), (-7.5, -101), (-8, -106), (-5, -110), (-2, -113)])
-D = _sc([(-1, -93), (2, -97), (6, -101), (8.5, -106), (5.5, -110), (2.5, -113)])
-LIFT_LINE = [(2.0, -2.0), (3.4, -36.0)]            # top, bottom (x, y)
-GATE = (0.8, -3.2)
+J = T1[-1]                                              # the junction where the two heroes meet again (~frame 3740)
+YS = -131.5                                             # the arch (snow trapezoid with a round groove) stands here
+# capybara (red piste): out to the west, back east across the arch (flies over the groove), then down to the finish
+# (every bend has a turning radius of >= 2.2 BU, the straight at the arch runs along y = YS from x = -3.6 to 4.2, the run-out behind the finish gate is 9 BU long)
+C = [J, (-2.5, -105.0), (-6.2, -111.0), (-9.4, -117.0), (-10.4, -122.2), (-9.4, -126.4), (-7.4, -129.2), (-5.4, -130.9), (-3.6, YS), (-2.0, YS),
+     (-0.5, YS), (1.0, YS), (2.5, YS), (4.2, YS), (6.2, YS - 0.5), (7.6, -134.2), (7.4, -137.0), (5.6, -139.8), (3.2, -142.0), (1.15, -144.0),
+     (1.0, -146.8), (0.9, -149.6)]
+# pigeon (orange piste): to the east, S-bends, then straight south through the groove of the arch, down to the finish
+D = [J, (2.6, -105.0), (6.0, -111.0), (8.4, -117.0), (7.0, -121.5), (4.2, -124.4), (1.8, -126.6), (0.35, -128.6), (0.0, -130.3), (0.0, YS),
+     (0.0, -133.0), (-0.2, -136.5), (-0.4, -140.0), (-0.3, -143.4), (-0.2, -146.5), (0.0, -149.6)]
+FIN = (0.45, -143.4)                                    # finish gate centre
+VSH = 8.0                                               # the base village / plaza stand this much further down the slope than in the first cut (longer run-out)
+LIFT_PTS = [(7.8, -50.0), (3.47, -37.6), (2.0, -2.0)]   # the cable: bottom terminal -> boarding platform -> summit station (x, y)
+LIFT_LINE = [LIFT_PTS[2], LIFT_PTS[1]]                  # top, boarding platform (the terrain's lift corridor is cut along LIFT_PTS)
 PROFILE = [(30, SUMMIT_Z), (-1, SUMMIT_Z), (-8, 25.2), (-25, 21.5), (-44, 17.0), (-62, 13.5), (-81, 9.5), (-100, 6.0), (-119, 2.5),
            (-135, 0.6), (-150, 0.0), (-190, 0.0)]
 def _shifted_t1(shift=1.5):
@@ -65,10 +78,19 @@ def _shifted_t1(shift=1.5):
     return [(q.x + shift * math.sin(math.pi * i / (n - 1)) ** 0.8, q.y) for i, q in enumerate(p)]
 
 
-T1C = _shifted_t1()                  # the capybara's line runs on the snow plateau next to the pigeon's roofless trench
+T1C = _shifted_t1()                  # the capybara's line runs on the snow plateau next to the pigeon's line
 SEG = {'T0': T0, 'A': A, 'B': B, 'T1': T1, 'T1C': T1C, 'C': C, 'D': D}
-KICKERS = [('A', 14.0, 0.15), ('A', 33.0, 0.20), ('B', 12.0, 0.14), ('T1C', 7.0, 0.34), ('C', 14.0, 0.20), ('D', 16.0, 0.16)]
+# jump ramps: (segment, distance along it, trick).  The trick sets the size and steepness of the ramp.
+TRICKS = {'hop': dict(h=0.14, L=1.5, w=0.50, frames=26, arc=0.16),
+          'spin': dict(h=0.24, L=1.9, w=0.55, frames=32, arc=0.26),
+          'flip': dict(h=0.42, L=2.5, w=0.62, frames=40, arc=0.42)}
+KICKERS = [('A', 14.0, 'spin'), ('A', 33.0, 'flip'), ('B', 12.0, 'hop')]
 yield_deck = []
+# flat building pads (cx, cy, half-x, half-y, falloff, mode): station platforms, the start plateau and the arch
+PADS = [(1.6, -3.1, 3.1, 3.0, 1.6, 'flat'), (3.6, -35.9, 2.5, 3.0, 1.8, 'flat'), (8.1, -49.7, 1.2, 1.6, 1.2, 'flat'),
+        (0.0, YS, 5.9, 1.5, 1.6, 'tilt')]
+NO_TREE = [(1.6, -3.1, 4.2, 4.3), (3.6, -35.9, 3.4, 3.8), (8.1, -49.7, 2.6, 3.0), (0.0, YS, 7.6, 3.2), (FIN[0], FIN[1], 3.0, 1.8),
+           (0.5, -147.0, 3.4, 5.0)]
 
 
 def _profile_z(y):
@@ -81,22 +103,126 @@ def _profile_z(y):
     return np.interp(y, yy, zz)
 
 
+def _profile_slope(y):
+    return float(_profile_z(y + 0.5) - _profile_z(y - 0.5))
+
+
+def _apply_pads(Z, X, Y):
+    for cx, cy, hx, hy, fall, mode in PADS:
+        dd = np.sqrt(np.maximum(np.abs(X - cx) - hx, 0.0) ** 2 + np.maximum(np.abs(Y - cy) - hy, 0.0) ** 2)
+        w = 1.0 - np.clip(dd / fall, 0.0, 1.0)
+        w = w * w * (3.0 - 2.0 * w)
+        zp = float(_profile_z(cy)) + (_profile_slope(cy) * (Y - cy) if mode == 'tilt' else 0.0)
+        Z = Z * (1.0 - w) + zp * w
+    return Z
+
+
+def _in_zone(x, y, m=0.0):
+    return any(abs(x - cx) < hx + m and abs(y - cy) < hy + m for cx, cy, hx, hy in NO_TREE)
+
+
 def _seg_at(name, s):
     path, cum = sample_path(SEG[name], step=0.05)
     return _at(path, cum, s)
 
 
+PISTE_HW = {'T0': 1.7, 'A': 1.5, 'B': 1.5, 'T1': 1.6, 'C': 1.4, 'D': 1.4}      # half-widths of the groomed ribbons
+_PISTE_PTS = []
+
+
+def piste_pts():
+    if not _PISTE_PTS:
+        pts = []
+        for nm, seg in SEG.items():
+            p, _ = sample_path(seg, step=0.5)
+            pts += [(q.x, q.y) for q in p]
+        _PISTE_PTS.append(np.array(pts))
+    return _PISTE_PTS[0]
+
+
+def piste_dist(x, y):
+    """Distance from (x, y) to the nearest piste centre line (all lines, also the capybara's link T1C)."""
+    P = piste_pts()
+    return float(np.sqrt(((P[:, 0] - x) ** 2 + (P[:, 1] - y) ** 2).min()))
+
+
+def lift_dist(x, y):
+    """Distance to the cable (up line or down line) in the plan view."""
+    best = 1e9
+    for a, b in zip(LIFT_PTS[:-1], LIFT_PTS[1:]):
+        for dx in (0.0, 0.6):
+            ax, ay, bx, by = a[0] + dx, a[1], b[0] + dx, b[1]
+            vx, vy = bx - ax, by - ay
+            u = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
+            best = min(best, math.hypot(x - (ax + vx * u), y - (ay + vy * u)))
+    return best
+
+
+def piste_band_pts(extra=0.35, step=0.5):
+    """Points that densely cover every groomed ribbon (and `extra` beyond its edges) - for clearing props off the pistes."""
+    out = []
+    for nm, seg in SEG.items():
+        hw = PISTE_HW.get(nm, 1.5) + extra
+        p, _ = sample_path(seg, step=step)
+        n = len(p)
+        for i in range(n):
+            d = p[min(n - 1, i + 1)] - p[max(0, i - 1)]
+            if d.x * d.x + d.y * d.y < 1e-10:
+                continue
+            d = Vector((d.x, d.y, 0.0)).normalized()
+            k = -hw
+            while k <= hw + 1e-6:
+                out.append((p[i].x + d.y * k, p[i].y - d.x * k))
+                k += step
+    return out
+
+
+_gp, _gc = sample_path(T0, step=0.05)
+_gpos, _gdir = _at(_gp, _gc, 0.8)
+GATE = (_gpos.x, _gpos.y)              # the start gate stands on the pigeon's / capybara's line, 0.8 BU after the start spot
+GATE_DIR = (_gdir.x, _gdir.y)
+
+
+_LIFT_SEG = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(LIFT_PTS[:-1], LIFT_PTS[1:])]
+LIFT_LEN = sum(_LIFT_SEG)
+BOARD_S = _LIFT_SEG[0] / LIFT_LEN                          # the boarding platform sits at this fraction of the cable
+
+
 def lift_cable(s):
-    (x0, y0), (x1, y1) = LIFT_LINE[0], LIFT_LINE[1]
-    y = y1 + (y0 - y1) * s
-    x = x1 + (x0 - x1) * s
+    """The up-line cable point at fraction s (0 = bottom terminal, 1 = summit station): a polyline that follows the slope."""
+    d = max(0.0, min(1.0, s)) * LIFT_LEN
+    for (a, b), ln in zip(zip(LIFT_PTS[:-1], LIFT_PTS[1:]), _LIFT_SEG):
+        if d <= ln + 1e-9:
+            u = d / ln
+            x, y = a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
+            break
+        d -= ln
     clr = 0.50 + 0.55 * math.sin(math.pi * s) ** 0.8
-    return Vector((x, y, float(_profile_z(y)) + clr))
+    return Vector((x, y, float(_apply_pads(_profile_z(y), x, y)) + clr))
 
 
-LOOP = CableLoop(lift_cable, 0.60)
+LOOP = CableLoop(lift_cable, 0.60, n_samples=700)
 CAB_DROP = 0.43
-N_CAB = 12
+N_CAB = 14
+N_TOWER = 10
+F_STOP = 930
+V_CAB = 0.9 / 24.0
+
+
+def cab_speed(f):
+    if f < 850:
+        return V_CAB
+    if f < F_STOP:
+        return V_CAB * (1 - (f - 850) / (F_STOP - 850.0))
+    if f < 1060:
+        return 0.0
+    return 0.25 * V_CAB
+
+
+_DACC = [0.0]
+for _f in range(1, 6004):
+    _DACC.append(_DACC[-1] + cab_speed(_f))
+HERO_D0 = LOOP.L - 0.03 - _DACC[F_STOP]
 
 
 def terrain_factory(nx, ny):
@@ -104,16 +230,11 @@ def terrain_factory(nx, ny):
     for nm, seg in SEG.items():
         p, _ = sample_path(seg, step=0.35)
         pts += [(q.x, q.y, 0.0) for q in p]
-    lp, _ = sample_path([LIFT_LINE[1], LIFT_LINE[0]], step=0.35)
+    lp, _ = sample_path(LIFT_PTS[::-1], step=0.35)
     pts += [(q.x, q.y, -0.55) for q in lp]               # lift corridor: flat strip, wider
     P = np.array(pts)
     rn = np.clip(1.0 - np.abs(fbm(nx, ny, seed=17, octaves=5, base=4)), 0, 1)
     bump = fbm(nx, ny, seed=33, octaves=4, base=14)
-    kick = []
-    for nm, sl, hk in KICKERS:
-        p, d = _seg_at(nm, sl)
-        pp, _ = sample_path(SEG[nm], step=0.1)
-        kick.append((nm, p.y, hk, np.array([(q.x, q.y) for q in pp])))
     mog_p, _ = sample_path(B, step=0.1)
     _tp, _ = sample_path(T1, step=0.1)
     trench_ref = np.array([(q.x, q.y) for q in _tp])
@@ -141,18 +262,13 @@ def terrain_factory(nx, ny):
         front = 10.0 * np.clip((-Y - 172.0) / 14.0, 0, 1) ** 1.5 * (0.5 + 0.5 * rn)
         back = 14.0 * np.clip((Y - 10.0) / 8.0, 0, 1) ** 1.4 * (0.5 + 0.5 * rn)
         Z = Z + berm + hills + outer + front + back + 0.025 * bump * np.clip((d - 0.9) / 0.8, 0, 1)
-        for nm, yk, hk, ref in kick:
-            dk = mindist(XY, ref).reshape(X.shape)
-            t = Y - yk
-            ramp = np.where(t >= 0, np.clip(1 - t / 1.6, 0, 1) ** 1.6, np.clip(1 + t / 0.30, 0, 1) ** 2.0)
-            Z = Z + hk * ramp * np.exp(-(dk / 0.9) ** 2)
         dt = mindist(XY, trench_ref).reshape(X.shape)
         tap = np.clip((-80.0 - Y) / 1.6, 0, 1) * np.clip((Y + 92.0) / 1.6, 0, 1)
         Z = Z - tap * (0.30 * np.clip((0.62 - dt) / 0.30, 0, 1) ** 0.8) + tap * 0.22 * np.exp(-((dt - 0.95) / 0.30) ** 2)
         dm = mindist(XY, mog).reshape(X.shape)
         win = np.clip((Y - (-96.0)) / 4.0, 0, 1) * np.clip(((-62.0) - Y) / 4.0, 0, 1)
         Z = Z + 0.05 * np.sin(2 * np.pi * Y / 1.3) * np.cos(2 * np.pi * X / 1.1) * np.exp(-(dm / 1.4) ** 2) * win
-        return Z
+        return _apply_pads(Z, X, Y)
     return fn
 
 
@@ -178,8 +294,8 @@ def build_stations_and_lift(col, ground):
                     jn = (j + 1) % 4
                     bm.faces.new([prev[j], prev[jn], r[jn], r[j]])
             prev = r
-    sweep([lift_cable(k / 160.0) for k in range(161)])
-    sweep([lift_cable(k / 160.0) + Vector((LOOP.dx, 0, 0)) for k in range(161)])
+    sweep([lift_cable(k / 480.0) for k in range(481)])
+    sweep([lift_cable(k / 480.0) + Vector((LOOP.dx, 0, 0)) for k in range(481)])
     top = lift_cable(1.0)
     sweep([Vector((top.x + LOOP.R * (1 - math.cos(a)), top.y + LOOP.R * math.sin(a), top.z)) for a in np.linspace(0, math.pi, 14)])
     bot = lift_cable(0.0)
@@ -196,51 +312,150 @@ def build_stations_and_lift(col, ground):
                 worst = min(worst, p.z - CAB_DROP - ground.z(p.x, p.y, default=0.0))
     print(f"[S05] min gondola-to-snow clearance = {worst:.3f}")
     assert worst >= 0.15, f"gondola would hit the slope ({worst:.3f})"
-    for k in range(1, 8):
-        s = k / 8.0
+    for k in range(1, N_TOWER + 1):
+        s = k / (N_TOWER + 1.0)
         p = lift_cable(s)
         zg = zat(p.x, p.y)
         build_lift_tower(col, f"Gondola_Tower_{k}", (p.x, p.y, zg - 0.02), p.z - zg + 0.04, masts=(-0.40, 1.00), sheaves=(0.0, LOOP.dx))
-    for nm, p, sgn in (("Top", lift_cable(1.0), 1), ("Bot", lift_cable(0.0), -1)):
-        zf = zat(p.x, p.y)
+    # boarding platforms (like the gondola station of scene 4: a solid plank deck level with the snow + the station chalet next to it).
+    # The ground under them is a flat pad (PADS), so the deck edges meet the snow cleanly.
+    wood = get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))
+    top, bot, board = lift_cable(1.0), lift_cable(0.0), lift_cable(BOARD_S)
+    DECKS = {"Top": ((2.1, -1.65), (2.7, 2.5), top, 1), "Bot": ((board.x + 0.3 + 0.3, -35.9), (2.4, 3.8), board, -1)}
+    for nm, (c, size, p, sgn) in DECKS.items():
+        zf = ground.z(c[0], c[1], default=SUMMIT_Z)
         bm = bmesh.new()
-        _box_to_bm(bm, (p.x + LOOP.dx / 2, p.y - sgn * 0.2, zf + 0.0055), (1.3, 1.9, 0.011), 0)
+        _box_to_bm(bm, (c[0], c[1], zf + 0.014 - 0.03), (size[0], size[1], 0.06), 0)
         d, _ = finalize_mesh(bm, f"Gondola_Deck_{nm}", f"Gondola_Deck_{nm}", col, smooth=False)
         bm.free()
-        d.data.materials.append(get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22)))
+        d.data.materials.append(wood)
         yield_deck.append(d)
         build_chalet(col, f"Gondola_Station_{nm}", (p.x + 1.9, p.y + sgn * 0.2, zat(p.x + 1.9, p.y) - 0.003), rot_z=-math.pi / 2,
                      w=1.1, d=0.7, h=0.36, scale=1.5, sign=["GONDOLA"], mat_wall=(0.30, 0.30, 0.34), fdn=0.1)
+    # the bottom terminal: the cable does not end in mid-air but runs into a roofed station (open towards the mountain, so the cabins drive in and out)
+    x0, x1 = bot.x - 0.75, bot.x + LOOP.dx + 0.75
+    y_s, y_n = bot.y - LOOP.R - 0.28, bot.y + 1.9
+    zf = zat(bot.x + LOOP.dx / 2, bot.y)
+    zr = bot.z + 0.52
+    bm = bmesh.new()
+    for sx in (x0, x1):
+        _box_to_bm(bm, (sx, (y_s + y_n) / 2, (zr + zf - 0.4) / 2), (0.07, y_n - y_s, zr - zf + 0.4), 0)                 # side walls
+    _box_to_bm(bm, ((x0 + x1) / 2, y_s, (zr + zf - 0.4) / 2), (x1 - x0 + 0.07, 0.07, zr - zf + 0.4), 0)             # back wall
+    _box_to_bm(bm, ((x0 + x1) / 2, (y_s + y_n) / 2, zr + 0.03), (x1 - x0 + 0.34, y_n - y_s + 0.30, 0.06), 1)        # roof slab
+    t_wall, _ = finalize_mesh(bm, "Gondola_Terminal", "Gondola_Terminal", col, smooth=False)
+    bm.free()
+    t_wall.data.materials.append(get_matte_material("Mat_Terminal_Wall", (0.30, 0.30, 0.34), rough=0.6))
+    t_wall.data.materials.append(get_snow_material())
+    bm = bmesh.new()                                       # the bull wheel the cable runs round (horizontal, in the middle of the station)
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=28, radius1=LOOP.R - 0.02, radius2=LOOP.R - 0.02, depth=0.03,
+                          matrix=Matrix.Translation((bot.x + LOOP.R, bot.y, bot.z - 0.06)))
+    wheel, _ = finalize_mesh(bm, "Gondola_BullWheel", "Gondola_BullWheel", col, smooth=False)
+    bm.free()
+    wheel.data.materials.append(get_matte_material("Mat_Lift_Wheel", (0.62, 0.10, 0.08), rough=0.4, metallic=0.5))
+
+
+RACK = (1.25, -3.80)                    # gear rack next to the start gate (the heroes pick their gear up here)
+
+
+def build_gate(col, ground, name, cx, cy, half, text, bg_srgb, hang=0.50, banner_w=0.9, banner_h=0.40, fg=(1, 1, 1), checker=False):
+    """Start / finish arch standing on the snow at (cx, cy): two posts with a foot plate each, a cross-beam below and one above, a dark
+    backing board filling the space between the posts and the banner (readable from both sides) fixed to it."""
+    from core.materials import get_image_material
+    zg = ground.z(cx, cy, default=SUMMIT_Z)
+    top = hang + banner_h + 0.06
+    bm = bmesh.new()
+    for sx in (-half, half):
+        _box_to_bm(bm, (cx + sx, cy, zg + top / 2 - 0.02), (0.040, 0.040, top + 0.04), 0)                 # post
+        _box_to_bm(bm, (cx + sx, cy, zg + 0.012), (0.090, 0.090, 0.030), 0)                              # foot plate
+    _box_to_bm(bm, (cx, cy, zg + hang), (2 * half + 0.04, 0.040, 0.045), 0)                                # lower beam
+    _box_to_bm(bm, (cx, cy, zg + top), (2 * half + 0.06, 0.044, 0.045), 0)                                 # top beam
+    _box_to_bm(bm, (cx, cy, zg + hang + (top - hang) / 2), (2 * half - 0.04, 0.012, top - hang - 0.04), 1)    # backing board between the beams
+    g = _finish(col, bm, name, [get_matte_material("Mat_Gate", (0.12, 0.12, 0.16), rough=0.4, metallic=0.8),
+                                get_emissive_material("Mat_Gate_Board_" + name, bg_srgb, strength=0.55)])
+    img = paint_sign_texture("Tex_" + name, bg_srgb, fg, [text], scale_px=8)
+    mat_b = get_image_material("Mat_" + name + "_Banner", img, rough=0.5, emit_strength=0.8)
+    z0 = zg + hang + 0.025
+    for k, (yy, flip) in enumerate(((cy + 0.014, False), (cy - 0.014, True))):     # one plane readable from uphill (+Y), one from downhill
+        bm = bmesh.new()
+        uv = bm.loops.layers.uv.verify()
+        vs = [bm.verts.new(p) for p in ((cx - banner_w / 2, yy, z0), (cx + banner_w / 2, yy, z0),
+                                        (cx + banner_w / 2, yy, z0 + banner_h), (cx - banner_w / 2, yy, z0 + banner_h))]
+        f = bm.faces.new(vs[::-1])
+        uvs = ((0, 1), (1, 1), (1, 0), (0, 0)) if flip else ((1, 1), (0, 1), (0, 0), (1, 0))
+        for li, uvv in zip(f.loops, uvs):
+            li[uv].uv = uvv
+        _finish(col, bm, f"{name}_Banner{k}", [mat_b])
+    if checker:                                                    # chequered panels left and right of the banner (+ the line across the snow)
+        side_w = (2 * half - 0.04 - banner_w) / 2
+        mat_c = _checker_material()
+        for sgn in (-1, 1):
+            for k, yy in enumerate((cy + 0.014, cy - 0.014)):
+                x_a = cx + sgn * (banner_w / 2 + side_w / 2)
+                _checker_quad(col, f"{name}_Chk{sgn}_{k}", (x_a, yy, z0 + banner_h / 2), (side_w, banner_h), mat_c, up=False, flip=(k == 1))
+        nx = max(2, int(round((2 * half) / 0.14)))
+        _checker_quad(col, f"{name}_Line", (cx, cy, zg + 0.010), (2 * half, 0.28), mat_c, up=True, nx=nx, ny=2)
+    return g
+
+
+def _checker_material():
+    mat = bpy.data.materials.get("Mat_S5_Checker")
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new("Mat_S5_Checker")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    attr = nt.nodes.new('ShaderNodeAttribute')
+    attr.attribute_type = 'GEOMETRY'
+    attr.attribute_name = "pcol"
+    nt.links.new(attr.outputs['Color'], bsdf.inputs['Base Color'])
+    nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+    bsdf.inputs['Roughness'].default_value = 0.6
+    return mat
+
+
+def _checker_quad(col, name, c, size, mat, up=False, nx=None, ny=3, flip=False):
+    """A flat black / white chequered rectangle: vertical (plane XZ) or lying on the snow (plane XY); colours on the faces."""
+    w, h = size
+    nx = nx or max(2, int(round(w / (h / ny))))
+    bm = bmesh.new()
+    lay = bm.loops.layers.color.new("pcol")
+    for i in range(nx):
+        for j in range(ny):
+            x0_, x1_ = c[0] - w / 2 + w * i / nx, c[0] - w / 2 + w * (i + 1) / nx
+            y0_, y1_ = -h / 2 + h * j / ny, -h / 2 + h * (j + 1) / ny
+            if up:
+                vs = [bm.verts.new((x0_, c[1] + y0_, c[2])), bm.verts.new((x1_, c[1] + y0_, c[2])),
+                      bm.verts.new((x1_, c[1] + y1_, c[2])), bm.verts.new((x0_, c[1] + y1_, c[2]))]
+            else:
+                vs = [bm.verts.new((x0_, c[1], c[2] + y0_)), bm.verts.new((x1_, c[1], c[2] + y0_)),
+                      bm.verts.new((x1_, c[1], c[2] + y1_)), bm.verts.new((x0_, c[1], c[2] + y1_))]
+            f = bm.faces.new(vs)
+            v_ = (0.05, 0.05, 0.06, 1.0) if (i + j) % 2 == 0 else (0.96, 0.96, 0.96, 1.0)
+            for l in f.loops:
+                l[lay] = v_
+    return _finish(col, bm, name, [mat])
 
 
 def build_summit(col, ground, rng):
     zat = lambda x, y: ground.z(x, y, default=SUMMIT_Z)
     gx, gy = GATE
-    bm = bmesh.new()
-    for sx in (-0.45, 0.45):
-        _box_to_bm(bm, (gx + sx, gy, SUMMIT_Z - 0.80), (0.03, 0.03, 2.40), 0)
-    _box_to_bm(bm, (gx, gy, SUMMIT_Z + 0.40), (0.95, 0.03, 0.04), 0)
-    g, _ = finalize_mesh(bm, "Start_Gate", "Start_Gate", col, smooth=False)
-    bm.free()
-    g.data.materials.append(get_matte_material("Mat_Gate", (0.12, 0.12, 0.16), rough=0.4, metallic=0.8))
-    img = paint_sign_texture("Tex_Start", (0.85, 0.12, 0.10), (1, 1, 1), ["START"], scale_px=8)
-    from core.materials import get_image_material
-    bm = bmesh.new()
-    uv = bm.loops.layers.uv.verify()
-    vs = [bm.verts.new(p) for p in ((gx - 0.42, gy - 0.02, SUMMIT_Z + 0.30), (gx + 0.42, gy - 0.02, SUMMIT_Z + 0.30),
-                                    (gx + 0.42, gy - 0.02, SUMMIT_Z + 0.39), (gx - 0.42, gy - 0.02, SUMMIT_Z + 0.39))]
-    f = bm.faces.new(vs[::-1])
-    for li, uvv in zip(f.loops, ((0, 1), (1, 1), (1, 0), (0, 0))):
-        li[uv].uv = uvv
-    _finish(col, bm, "Start_Banner", [get_image_material("Mat_Start_Banner", img, rough=0.5, emit_strength=0.8)])
-    for i in range(12):
-        x = gx + rng.uniform(-3.0, 3.0)
-        y = gy + rng.uniform(-1.5, 2.5)
+    build_gate(col, ground, "Start_Gate", gx, gy, 0.95, "START", (0.85, 0.12, 0.10), banner_w=0.9, banner_h=0.40)
+    for i in range(12):                                          # flags: only on the open snow around the plateau (not on the deck / walking lines)
+        for _try in range(30):
+            x, y = gx + rng.uniform(-4.2, 3.0), gy + rng.uniform(-0.8, 4.2)
+            if 0.45 < x < 3.8 and -3.4 < y < -0.1:               # deck + station
+                continue
+            if -0.9 < x < 2.2 and -4.9 < y < -2.4:               # walking lines, rack, gate
+                continue
+            break
         fl = build_trail_flag(col, f"Summit_Flag_{i}", (x, y, zat(x, y)), srgb=rng.choice(((0.9, 0.15, 0.12), (0.15, 0.3, 0.9), (0.95, 0.75, 0.1))), h=0.2)
         animate_sway(fl, amp_deg=9.0, period_s=0.9, phase=i * 0.7, axis=1)
     build_chalet(col, "Summit_Hut", (-3.5, 3.0, zat(-3.5, 3.0) - 0.003), rot_z=math.radians(50), w=0.9, d=0.55, h=0.3, scale=1.5, sign=["2400 M"], mat_wall=(0.45, 0.28, 0.14))
-    build_trail_sign(col, "Summit_Sign_1", (gx + 1.0, gy + 0.2, zat(gx + 1.0, gy + 0.2)), rot_z=0.3, colour=(0.85, 0.12, 0.1), scale=2.2)
-    build_trail_sign(col, "Summit_Sign_2", (gx - 1.2, gy + 0.2, zat(gx - 1.2, gy + 0.2)), rot_z=-0.3, colour=(0.05, 0.05, 0.08), scale=2.2)
+    build_trail_sign(col, "Summit_Sign_1", (gx - 1.5, gy + 0.9, zat(gx - 1.5, gy + 0.9)), rot_z=math.pi - 0.3, colour=(0.85, 0.12, 0.1), scale=2.2)
+    build_trail_sign(col, "Summit_Sign_2", (gx - 2.3, gy + 0.6, zat(gx - 2.3, gy + 0.6)), rot_z=math.pi + 0.3, colour=(0.05, 0.05, 0.08), scale=2.2)
     return (gx, gy)
 
 
@@ -261,13 +476,15 @@ def build_forest(col, ground, rng):
         if z < -5:
             continue
         dmin = float(np.sqrt(((pts[:, 0] - x) ** 2 + (pts[:, 1] - y) ** 2).min()))
-        if dmin < 1.0:
+        if dmin < 2.5:                                       # nothing stands on a groomed ribbon (half-width up to 1.7) or right at its edge
             continue
         if y > -95 and z > 17.5:
             continue
         if y > -12 and abs(x) < 14:
             continue
-        if abs(x - 3.0) < 2.6 and -40 < y < 0:
+        if lift_dist(x, y) < 2.0:
+            continue
+        if _in_zone(x, y, 0.8):
             continue
         if y < -138 and abs(x) < 15:
             continue
@@ -300,7 +517,11 @@ def build_ascent_dressing(col, ground, rng):
         x = cx + side * rng.uniform(2.0, 9.5) + (0.6 if side > 0 else 0.0)
         if y > -9.0 and abs(x - GATE[0]) < 5.0:
             continue
+        if _in_zone(x, y, 0.8):
+            continue
         if abs(x - 2.7) < 1.8 and abs(y + 5.0) < 2.5:
+            continue
+        if piste_dist(x, y) < 2.5 or lift_dist(x, y) < 2.0:
             continue
         z = ground.z(x, y, default=-9)
         if z < -5 or any((x - px) ** 2 + (y - py) ** 2 < 0.20 for px, py in placed[-60:]):
@@ -316,21 +537,32 @@ def build_ascent_dressing(col, ground, rng):
     for m in masters:
         m.scale = (0.0001,) * 3
     for i in range(9):
-        y = -6.0 - 3.6 * i + rng.uniform(-0.6, 0.6)
-        tt = (y - y0) / (y1 - y0)
-        cx = x0 + (x1 - x0) * tt
-        side = -1 if i % 2 else 1
-        x = cx + side * rng.uniform(3.8, 6.5) + (0.6 if side > 0 else 0.0)
+        for _try in range(60):
+            y = -6.0 - 3.6 * i + rng.uniform(-1.2, 1.2)
+            tt = (y - y0) / (y1 - y0)
+            cx = x0 + (x1 - x0) * tt
+            side = rng.choice((-1, 1))
+            x = cx + side * rng.uniform(3.8, 8.5) + (0.6 if side > 0 else 0.0)
+            if piste_dist(x, y) > 3.9 and lift_dist(x, y) > 3.0 and not _in_zone(x, y, 1.0):       # a chalet is ~1.5 BU wide: its walls must stay clear of the piste edge
+                break
+        else:
+            continue
         build_chalet(col, f"S5Asc_Chalet_{i}", (x, y, ground.z(x, y, default=0.0) - 0.003), rot_z=math.radians(90 * side + rng.uniform(-20, 20)),
                      w=rng.uniform(0.6, 0.9), d=rng.uniform(0.4, 0.55), h=rng.uniform(0.22, 0.32), scale=rng.uniform(1.1, 1.6),
                      mat_wall=rng.choice(((0.40, 0.24, 0.13), (0.50, 0.30, 0.15), (0.58, 0.24, 0.16))))
     for i in range(16):
-        y = rng.uniform(-37.0, -3.0)
-        tt = (y - y0) / (y1 - y0)
-        cx = x0 + (x1 - x0) * tt
-        side = rng.choice((-1, 1))
-        x = cx + side * rng.uniform(1.8, 5.0) + (0.6 if side > 0 else 0.0)
-        snow_drift(col, f"S5Asc_Drift_{i}", (x, y, 0.0), rng.uniform(1.0, 2.2), rng.uniform(0.6, 1.2), rng.uniform(0.10, 0.22),
+        ln = rng.uniform(1.0, 2.2)
+        for _try in range(60):
+            y = rng.uniform(-37.0, -3.0)
+            tt = (y - y0) / (y1 - y0)
+            cx = x0 + (x1 - x0) * tt
+            side = rng.choice((-1, 1))
+            x = cx + side * rng.uniform(1.8, 7.0) + (0.6 if side > 0 else 0.0)
+            if piste_dist(x, y) > 1.9 + 0.5 * ln and lift_dist(x, y) > 1.4 + 0.5 * ln and not _in_zone(x, y, 0.6):
+                break
+        else:
+            continue
+        snow_drift(col, f"S5Asc_Drift_{i}", (x, y, 0.0), ln, rng.uniform(0.6, 1.2), rng.uniform(0.10, 0.22),
                    rot=rng.uniform(0, 3.14), seed=i + 3, material=get_snow_material(), ground=ground)
 
 
@@ -350,7 +582,7 @@ def build_rocks(col, ground, rng):
         tries += 1
         x, y = rng.uniform(-30, 30), rng.uniform(-150.0, 6.0)
         d = float(np.sqrt(((pts[:, 0] - x) ** 2 + (pts[:, 1] - y) ** 2).min()))
-        if d < 1.2 or d > 9.0:
+        if d < 2.5 or d > 9.0 or _in_zone(x, y, 0.6):
             continue
         z = ground.z(x, y, default=-9)
         if z < -5:
@@ -365,9 +597,309 @@ def build_rocks(col, ground, rng):
     tpl.scale = (0.0001,) * 3
 
 
+_SNOW_ATTR_MATS = {}
+
+
+def _grid_mesh(col, name, grid_xyz, mat, smooth=True):
+    """grid_xyz: array (nu, nv, 3) -> quad mesh object."""
+    nu, nv = grid_xyz.shape[:2]
+    bm = bmesh.new()
+    vs = [[bm.verts.new(tuple(grid_xyz[i, j])) for j in range(nv)] for i in range(nu)]
+    for i in range(nu - 1):
+        for j in range(nv - 1):
+            bm.faces.new([vs[i][j], vs[i][j + 1], vs[i + 1][j + 1], vs[i + 1][j]])
+    obj, _ = finalize_mesh(bm, name + "_Mesh", name, col, smooth=smooth)
+    bm.free()
+    obj.data.materials.append(mat)
+    return obj
+
+
+def build_ramps(col, ground):
+    """Snow kickers on the jump spots.  Size and steepness follow the trick that is performed (hop < spin < flip)."""
+    out = []
+    for k, (nm, sl, trick) in enumerate(KICKERS):
+        sp = TRICKS[trick]
+        p, d = _seg_at(nm, sl)
+        d = Vector((d.x, d.y, 0.0)).normalized()
+        side = Vector((d.y, -d.x, 0.0))
+        h, L, w = sp['h'], sp['L'], sp['w']
+        ts = np.concatenate([np.linspace(-0.20, -0.02, 4), np.linspace(0.0, L, 36)])
+        vs = np.linspace(-w, w, 19)
+        grid = np.zeros((len(ts), len(vs), 3))
+        for i, t in enumerate(ts):
+            prof = h * max(0.0, 1.0 + t / 0.20) if t < 0 else h * (1.0 - t / L) ** 1.6
+            for j, v in enumerate(vs):
+                q = p - d * t + side * v
+                u = abs(v) / w
+                taper = 1.0 if u < 0.55 else 0.5 + 0.5 * math.cos(math.pi * (u - 0.55) / 0.45)
+                grid[i, j] = (q.x, q.y, ground.z(q.x, q.y, default=0.0) + prof * taper + 0.003)
+        out.append(_grid_mesh(col, f"S5_Kicker_{k}_{trick}", grid, get_snow_material()))
+        # two marker flags on the lip corners (taller for bigger tricks)
+        for sgn, srgb in ((-1, (0.95, 0.45, 0.05)), (1, (0.95, 0.45, 0.05))):
+            q = p + side * (sgn * (w * 0.75))
+            build_trail_flag(col, f"S5_KickerFlag_{k}_{sgn}", (q.x, q.y, ground.z(q.x, q.y, default=0.0) + h * 0.5), srgb=srgb, h=0.10 + 0.25 * h)
+    return out
+
+
+# The arch: a big snow table with a round tunnel through it.  West: a long take-off ramp (concave, 25 deg at the lip), then the flat
+# top (the roof of the tunnel), then a landing slope down the east side (23 deg at the steepest).  The capybara takes off at the west lip
+# and flies over the top, the pigeon rides through the tunnel and spins on a small kicker inside it.
+ARCH = dict(R=0.45, deck=1.15, lip=1.30, xl=-1.0, xr=1.0, x_w=-5.4, x_e=5.2, depth=2.4, tk_lip=0.46, tk_h=0.13)
+
+
+def _arch_profiles():
+    A_ = ARCH
+    R, deck, lip, xl, xr = A_['R'], A_['deck'], A_['lip'], A_['xl'], A_['xr']
+    n = 34
+    west = [(A_['x_w'], -0.15)]
+    for i in range(n + 1):
+        u = i / n
+        west.append((A_['x_w'] + (xl - A_['x_w']) * u, lip * u ** 1.55))
+    west += [(xl, deck), (0.0, deck), (0.0, 2 * R)]
+    m = 32
+    for i in range(1, m + 1):                                                  # left half of the tunnel: top -> bottom
+        a = math.pi / 2 + math.pi * i / m
+        west.append((R * math.cos(a), R + R * math.sin(a)))
+    west.append((0.0, -0.15))
+    east = [(0.0, -0.15), (0.0, 0.0)]
+    for i in range(1, m + 1):                                                  # right half of the tunnel: bottom -> top
+        a = 1.5 * math.pi + math.pi * i / m
+        east.append((R * math.cos(a), R + R * math.sin(a)))
+    east += [(0.0, deck), (xr, deck)]
+    for i in range(1, n + 1):
+        u = i / n
+        east.append((xr + (A_['x_e'] - xr) * u, deck * (0.5 + 0.5 * math.cos(math.pi * u))))
+    east.append((A_['x_e'], -0.15))
+    return west, east
+
+
+def build_arch(col, ground):
+    west, east = _arch_profiles()
+    D_ = ARCH['depth']
+    zc = float(_profile_z(YS))
+    sl = _profile_slope(YS)
+    out = []
+    mat = get_snow_material()
+    mat_in = get_matte_material("Mat_S5_Tunnel_Snow", (0.66, 0.77, 0.92), rough=0.9)           # the inside of the tunnel lies in the shade: a cooler, darker snow
+    mat_wall = get_matte_material("Mat_S5_Arch_Wall", (0.72, 0.82, 0.95), rough=0.9)
+    m_ = 32
+    n_ = 34
+    circle = {"L": range(n_ + 4, n_ + 4 + m_), "R": range(1, m_ + 1)}
+    for nm, prof in (("L", west), ("R", east)):
+        bm = bmesh.new()
+        rings = []
+        for y in (YS + D_ / 2, YS - D_ / 2):
+            rings.append([bm.verts.new((x, y, zc + sl * (y - YS) + z)) for x, z in prof])
+        n = len(prof)
+        for i in range(n):
+            j = (i + 1) % n
+            f_ = bm.faces.new([rings[0][i], rings[0][j], rings[1][j], rings[1][i]])
+            f_.material_index = 1 if i in circle[nm] else 0
+        for cap_ in (bm.faces.new(rings[0]), bm.faces.new(rings[1][::-1])):
+            cap_.material_index = 2                                                          # the end walls: a little cooler, so the block reads against the snow
+        obj, _ = finalize_mesh(bm, f"S5_Arch_{nm}_Mesh", f"S5_Arch_{nm}", col, smooth=False)
+        bm.free()
+        obj.data.materials.append(mat)
+        obj.data.materials.append(mat_in)
+        obj.data.materials.append(mat_wall)
+        out.append(obj)
+    return out
+
+
+def arch_surface_z(x):
+    """Height of the arch top surface above the pad plane at x (only for the capybara's line y = YS)."""
+    A_ = ARCH
+    if x < A_['x_w'] or x > A_['x_e']:
+        return 0.0
+    if x <= A_['xl']:
+        return A_['lip'] * ((x - A_['x_w']) / (A_['xl'] - A_['x_w'])) ** 1.55
+    if x <= A_['xr']:
+        return A_['deck']
+    u = (x - A_['xr']) / (A_['x_e'] - A_['xr'])
+    return A_['deck'] * (0.5 + 0.5 * math.cos(math.pi * u))
+
+
+def build_tunnel_kicker(col, ground):
+    """A small snow kicker on the floor of the tunnel (the pigeon takes off from its lip, spins once and lands further inside)."""
+    A_ = ARCH
+    h, w = A_['tk_h'], 0.30
+    y_in = YS + A_['depth'] / 2 - 0.05
+    L_ramp = y_in - (YS + A_['tk_lip'])
+    ts = np.concatenate([np.linspace(0.0, L_ramp, 20), np.linspace(L_ramp + 0.02, L_ramp + 0.22, 6)])
+    xs = np.linspace(-w, w, 15)
+    grid = np.zeros((len(ts), len(xs), 3))
+    for i, t in enumerate(ts):
+        prof = h * (t / L_ramp) ** 1.4 if t <= L_ramp else h * max(0.0, 1.0 - (t - L_ramp) / 0.20)
+        y = y_in - t
+        for j, x in enumerate(xs):
+            u = abs(x) / w
+            taper = 0.5 + 0.5 * math.cos(math.pi * u)
+            grid[i, j] = (x, y, ground.z(x, y, default=0.0) + prof * taper + 0.004)
+    return _grid_mesh(col, "S5_Tunnel_Kicker", grid, get_snow_material())
+
+
+def build_finish(col, ground):
+    build_gate(col, ground, "Finish_Gate", FIN[0], FIN[1], 1.3, "FINISH", (0.08, 0.08, 0.10), hang=0.55, banner_w=1.0, banner_h=0.50, checker=True)
+    for sx in (-1.3, 1.3):                                         # flags on the outside of the posts
+        zg = ground.z(FIN[0] + sx * 1.12, FIN[1], default=0.0)
+        build_trail_flag(col, f"Finish_Flag_{sx}", (FIN[0] + sx * 1.12, FIN[1] + 0.05, zg), srgb=(0.95, 0.95, 0.95), h=0.9)
+
+
+PISTE_RED, PISTE_ORANGE = (0.86, 0.10, 0.09), (0.97, 0.52, 0.06)
+STEEP_ON, STEEP_OFF = 0.215, 0.195            # terrain gradient above which the edge line turns red (below: orange), with a hysteresis
+
+
+def _piste_material():
+    name = "Mat_S5_Piste_v2"
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    attr = nt.nodes.new('ShaderNodeAttribute')
+    attr.attribute_type = 'GEOMETRY'
+    attr.attribute_name = "pcol"
+    nt.links.new(attr.outputs['Color'], bsdf.inputs['Base Color'])
+    nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+    bsdf.inputs['Roughness'].default_value = 0.78
+    try:
+        bsdf.inputs['Specular IOR Level'].default_value = 0.25
+    except KeyError:
+        pass
+    return mat
+
+
+def build_piste(col, ground):
+    """Groomed ribbons along every line: WHITE rolled snow (fine corduroy stripes) with a crisp coloured edge line - RED on the steep
+    stretches, ORANGE on the gentle ones (one colour per stretch, chosen from the terrain gradient, never both).  Where two ribbons meet
+    (the forks / merges) the later one is trimmed so nothing is drawn twice, edge lines never run across another piste, and the
+    poles stand only on the outside edges."""
+    masters = {rgb: build_trail_flag(col, f"S5_PisteMaster_{k}", (0, 0, -80), srgb=rgb, h=0.15) for k, rgb in enumerate((PISTE_RED, PISTE_ORANGE))}
+    order = list(PISTE_HW)
+    info = {}
+    for rank, nm in enumerate(order):
+        path, cum = sample_path(SEG[nm], step=0.25)
+        n = len(path)
+        zs = [ground.z(q.x, q.y, default=0.0) for q in path]
+        grad = []
+        for i in range(n):
+            q = path[i]
+            gx = (ground.z(q.x + 0.4, q.y, default=zs[i]) - ground.z(q.x - 0.4, q.y, default=zs[i])) / 0.8
+            gy = (ground.z(q.x, q.y + 0.4, default=zs[i]) - ground.z(q.x, q.y - 0.4, default=zs[i])) / 0.8
+            grad.append(math.hypot(gx, gy))
+        k_ = 8
+        grad = [sum(grad[max(0, i - k_):i + k_ + 1]) / len(grad[max(0, i - k_):i + k_ + 1]) for i in range(n)]
+        steep, st = [], False
+        for g_ in grad:
+            st = (g_ > STEEP_OFF) if st else (g_ > STEEP_ON)
+            steep.append(st)
+        i = 0
+        while i < n:                                                  # no flicker: a stretch shorter than 6 BU takes its neighbour's colour
+            j = i
+            while j < n and steep[j] == steep[i]:
+                j += 1
+            if (cum[min(j, n) - 1] - cum[i]) < 6.0 and i > 0:
+                for t in range(i, j):
+                    steep[t] = steep[i - 1]
+            i = j
+        curv = []
+        for i in range(n):
+            a, b = max(0, i - 4), min(n - 1, i + 4)
+            da, db_ = path[i] - path[a], path[b] - path[i]
+            curv.append((da.x * db_.y - da.y * db_.x) / max(1e-4, da.length * db_.length))
+        info[nm] = dict(path=path, cum=cum, zs=zs, steep=steep, curv=curv, rank=rank, hw=PISTE_HW[nm],
+                        xy=np.array([(q.x, q.y) for q in path]))
+
+    def dist_to(nm_, x, y):
+        P = info[nm_]['xy']
+        return float(np.sqrt(((P[:, 0] - x) ** 2 + (P[:, 1] - y) ** 2).min()))
+
+    n_pole = 0
+    # lateral sample positions: a crisp edge line (0.88..1.0 of the half-width) and a narrow white-to-line ramp
+    US = [-1.0, -0.97, -0.94, -0.74, -0.52, -0.26, 0.0, 0.26, 0.52, 0.74, 0.94, 0.97, 1.0]
+    for nm in order:
+        I = info[nm]
+        path, cum, hw0 = I['path'], I['cum'], I['hw']
+        others = [o for o in order if o != nm]
+        n = len(path)
+        bm = bmesh.new()
+        lay = bm.loops.layers.color.new("pcol")
+        vcol = {}
+        prev = None
+        prev_ok = None
+        next_pole = 1.0
+        for i in range(n):
+            q = path[i]
+            if abs(q.x) < 6.4 and abs(q.y - YS) < 1.9:               # the arch has its own surface
+                prev = None
+                continue
+            d = path[min(n - 1, i + 1)] - path[max(0, i - 1)]
+            d.z = 0.0
+            d.normalize()
+            side = Vector((d.y, -d.x, 0.0))
+            hw = hw0
+            edge_rgb = PISTE_RED if I['steep'][i] else PISTE_ORANGE
+            row, inside = [], []
+            for uu in US:
+                c = q + side * (uu * hw)
+                v = bm.verts.new((c.x, c.y, ground.z(c.x, c.y, default=I['zs'][i]) + 0.004 + 0.0007 * I['rank']))
+                row.append(v)
+                # inside the body of another (earlier or later) ribbon: this vertex must never carry an edge colour
+                ins = any(dist_to(o, c.x, c.y) < info[o]['hw'] * 0.80 for o in others)
+                inside.append(any(dist_to(o, c.x, c.y) < info[o]['hw'] * 0.97 and info[o]['rank'] < I['rank'] for o in others))
+                if abs(uu) >= 0.965 and not ins:
+                    cc = edge_rgb
+                else:
+                    cc = (0.965, 0.975, 1.0)
+                    if abs(uu) > 0.5 or abs(uu) < 0.01:
+                        pass
+                    if int(round((uu + 1.0) * 3.0)) % 2:
+                        cc = tuple(0.975 * x_ for x_ in cc)                                   # corduroy stripes
+                    if abs(curv_i := I['curv'][i]) > 0.02 and uu * (1.0 if curv_i > 0 else -1.0) < -0.3:
+                        cc = tuple(0.96 * x_ for x_ in cc)                                    # a little shade on the outside of a turn
+                vcol[v] = cc
+            if prev is not None:
+                for j in range(len(US) - 1):
+                    if all(inside[j:j + 2]) and all(prev_ok[j:j + 2]):                         # the quad lies completely inside an earlier ribbon: not drawn twice
+                        continue
+                    bm.faces.new([prev[j], prev[j + 1], row[j + 1], row[j]])
+            prev, prev_ok = row, inside
+            if cum[i] >= next_pole:                                                         # edge poles (only on the outside of the piste, never on another one)
+                next_pole += 3.0
+                for sg in (-1, 1):
+                    c = q + side * (sg * (hw + 0.10))
+                    if _in_zone(c.x, c.y, 0.0) or any(dist_to(o, c.x, c.y) < info[o]['hw'] + 0.25 for o in others):
+                        continue
+                    if abs(c.x) < 6.8 and abs(c.y - YS) < 2.2:
+                        continue
+                    o = bpy.data.objects.new(f"S5_Pole_{nm}_{n_pole}", masters[edge_rgb].data)
+                    col.objects.link(o)
+                    o.location = (c.x, c.y, ground.z(c.x, c.y, default=0.0))
+                    n_pole += 1
+        for f in bm.faces:
+            for l in f.loops:
+                l[lay] = (*vcol[l.vert], 1.0)
+        obj, _ = finalize_mesh(bm, f"S5_Piste_{nm}_Mesh", f"S5_Piste_{nm}", col, smooth=False)
+        bm.free()
+        obj.data.materials.append(_piste_material())
+        obj.visible_shadow = False
+        if nm in ('A', 'B', 'C', 'D'):                                                      # sign at the start of the descent (colour of the edge line there)
+            q, d = _at(path, cum, 1.2)
+            sd = Vector((d.y, -d.x, 0.0))
+            c = q + sd * (hw0 + 0.35)
+            rgb = PISTE_RED if I['steep'][min(n - 1, 5)] else PISTE_ORANGE
+            build_trail_sign(col, f"S5_PisteSign_{nm}", (c.x, c.y, ground.z(c.x, c.y, default=0.0)), rot_z=math.pi, colour=rgb, scale=2.0)
+    g_all = [g for nm in order for g in info[nm]['steep']]
+    print(f"[S05] piste ribbons built, {n_pole} edge poles; steep stretches {sum(g_all) / len(g_all) * 100:.0f}% of the length")
+
+
 def build_base_village(col, ground, rng):
     for i in range(22):
-        for row, yy in enumerate((-148.0, -153.0, -159.0)):
+        for row, yy in enumerate((-148.0 - VSH, -153.0 - VSH, -159.0 - VSH)):
             x = -14.0 + 1.35 * i + rng.uniform(-0.2, 0.2)
             y = yy + rng.uniform(-0.3, 0.3)
             if abs(x) < 3.2 and row == 0:
@@ -375,10 +907,10 @@ def build_base_village(col, ground, rng):
             build_chalet(col, f"Base_{i}_{row}", (x, y, ground.z(x, y) - 0.003), rot_z=math.radians((0 if row == 0 else 180) + rng.uniform(-8, 8)),
                          w=rng.uniform(0.55, 0.9), d=rng.uniform(0.4, 0.6), h=rng.uniform(0.22, 0.34), scale=rng.uniform(1.1, 1.7),
                          mat_wall=rng.choice(((0.40, 0.24, 0.13), (0.50, 0.30, 0.15), (0.33, 0.22, 0.16), (0.58, 0.24, 0.16))))
-    build_xmas_tree(col, "Plaza_Tree", (0.0, -149.0, ground.z(0.0, -149.0)), height=1.1, seed=9)
+    build_xmas_tree(col, "Plaza_Tree", (0.0, -149.0 - VSH, ground.z(0.0, -149.0 - VSH)), height=1.1, seed=9)
     for i in range(6):
         x = -3.0 + i * 1.2
-        build_xmas_tree(col, f"Plaza_Tree_{i}", (x, -146.5, ground.z(x, -146.5)), height=0.5, seed=20 + i)
+        build_xmas_tree(col, f"Plaza_Tree_{i}", (x, -146.5 - VSH, ground.z(x, -146.5 - VSH)), height=0.5, seed=20 + i)
 
 
 def _frame_of_s(s_fn, s, lo, hi):
@@ -407,14 +939,21 @@ def build_scene_05(hero_lib):
     col_life = make_collection("05_Life", scene.collection)
 
     slope = build_terrain(col_env)
-    build_stations_and_lift(col_env, GroundSampler([slope]))
-    ground = GroundSampler([slope] + yield_deck)
+    g0 = GroundSampler([slope])
+    build_stations_and_lift(col_env, g0)
+    ramps = build_ramps(col_env, g0)
+    arch = build_arch(col_env, g0)
+    tkick = build_tunnel_kicker(col_env, g0)
+    ground = GroundSampler([slope] + yield_deck + ramps + arch + [tkick])
+    ground_p = GroundSampler([slope] + yield_deck + ramps + [tkick])        # the pigeon rides INSIDE the arch: its ground has no roof
     zat = lambda x, y: ground.z(x, y, default=SUMMIT_Z)
     gate = build_summit(col_env, ground, rng)
     build_forest(col_env, ground, rng)
     build_rocks(col_env, ground, rng)
     build_base_village(col_env, ground, rng)
     build_ascent_dressing(col_env, ground, rng)
+    build_finish(col_env, ground)
+    build_piste(col_env, ground)
 
     sun_data = bpy.data.lights.new("S05_Sun", type='SUN')
     sun_data.energy = 4.0
@@ -461,7 +1000,7 @@ def build_scene_05(hero_lib):
     cab_cols = [(0.80, 0.10, 0.10), (0.1, 0.35, 0.8), (0.1, 0.55, 0.3), (0.9, 0.65, 0.1)]
     cabs = []
     for i in range(N_CAB):
-        c = build_gondola_cabin(col_life if i else col_chars, f"S05_Cab{i}", cab_cols[i % 4])
+        c = build_gondola_cabin(col_life if i else col_chars, f"S05_Cab{i}", cab_cols[i % 4], tight=True)
         cabs.append(c)
         prev_yaw = None
         for f in range(first, last + 1, 8):
@@ -507,191 +1046,291 @@ def build_scene_05(hero_lib):
         con.inverse_matrix = cab_mat.inverted()
         kf_constraint(rig, "RideCab", first, 1.0)
         kf_obj(rig, first, loc=tuple(cab_world(first, *sl)), rot=(0, 0, math.pi))
-    F_OUT0 = 960
-    for rig, sl, d0 in ((rig_capy, SEAT_C, 0), (rig_pigeon, SEAT_P, 14)):
-        f_ = F_OUT0 + d0
+    P_OUT, C_OUT = 944, 962                      # the pigeon (west seat) steps out first, the capybara follows through the same side door
+    for rig, sl, f_ in ((rig_pigeon, SEAT_P, P_OUT), (rig_capy, SEAT_C, C_OUT)):
         kf_constraint(rig, "RideCab", f_ - 1, 1.0)
         kf_obj(rig, f_ - 1, loc=tuple(cab_world(F_STOP, *sl)), rot=(0, 0, math.pi))
         kf_constraint(rig, "RideCab", f_, 0.0)
         kf_obj(rig, f_, loc=tuple(cab_world(F_STOP, *sl)), rot=(0, 0, math.pi))
-    for f in range(first, F_OUT0, 10):
+    for f in range(first, P_OUT, 10):
         sec = f / 24.0
         kf_bone(rig_pigeon, "head", f, rot=(0.06 * math.sin(sec * 1.4), 0.0, 0.30 * math.sin(sec * 0.6)))
+    for f in range(first, C_OUT, 10):
+        sec = f / 24.0
         kf_bone(rig_capy, "head", f, rot=(0.05 * math.cos(sec * 1.3), 0.0, -0.25 * math.sin(sec * 0.5)))
         kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.2 * math.sin(sec * 3.0), 0.0))
         kf_bone(rig_capy, "ear.R", f, rot=(0.0, -0.2 * math.sin(sec * 3.0), 0.0))
     top_p = lift_cable(1.0)
-    deck_z = zat(top_p.x + 0.3, top_p.y - 0.4)
-    exit_c = Vector((top_p.x + 0.45, top_p.y - 0.55, deck_z))
-    exit_p = Vector((top_p.x + 0.25, top_p.y - 0.60, deck_z))
-    for rig, sl, d0, ex in ((rig_capy, SEAT_C, 0, exit_c), (rig_pigeon, SEAT_P, 14, exit_p)):
+    bot_ch = lift_cable(BOARD_S) + Vector((1.9, 0.0, 0.0))
+
+    # ---- walking: speed ~0.35 BU/s (the old 1 BU/s with 26 steps/s looked like fast-forward), long strides, no strobing
+    from core.animation import animate_pigeon_walk, animate_capybara_walk
+
+    def walk_to(A_, f0, pts, v=0.0145, start_yaw=None):
+        L_ = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip([A_.pos] + list(pts[:-1]), pts))
+        f1_ = f0 + max(24, int(round(L_ / v)))
+        fn = animate_pigeon_walk if A_.kind == "pigeon" else animate_capybara_walk
+        last_ = fn(A_.rig, f0, f1_, [A_.pos] + [(p[0], p[1], 0.0) for p in pts], ground=A_.g, step_frames=2,
+                   stride_len=0.17 if A_.kind == "pigeon" else 0.15, start_yaw=start_yaw)
+        A_.pos = (last_[0], last_[1], 0.0)
+        A_.yaw = last_[3]
+        return f1_
+
+    # ---- leaving the cabin SIDEWAYS through the open door (west wall), then across the deck to the gear rack next to the start gate
+    DOOR_LX = -0.19
+    SP = {"pigeon": (RACK[0] + 0.30, RACK[1] + 0.45), "capy": (RACK[0] - 0.30, RACK[1] + 0.45)}
+    ACT, END_W = {}, {}
+    for rig, kind, sl, f0 in ((rig_pigeon, "pigeon", SEAT_P, P_OUT), (rig_capy, "capy", SEAT_C, C_OUT)):
         a = cab_world(F_STOP, *sl)
-        for k in range(0, 31, 2):
-            u = k / 30.0
-            e = u * u * (3 - 2 * u)
-            pos = a.lerp(ex, e) + Vector((0, 0, math.sin(math.pi * e) * 0.06))
-            kf_obj(rig, F_OUT0 + d0 + k, loc=tuple(pos), rot=(0, 0, math.pi))
-    pose_pigeon_seated(rig_pigeon, F_OUT0 + 12, leg_angle=1.18, lean=0.06)
-    key_pigeon_root_drop(rig_pigeon, F_OUT0 + 44, 0.0)
-    for b in ("leg.L", "leg.R", "foot.L", "foot.R", "pelvis", "wing_upper.L", "wing_upper.R"):
-        kf_bone(rig_pigeon, b, F_OUT0 + 44, rot=(0.0, 0.0, 0.0))
-    pose_capybara_seated(rig_capy, F_OUT0 + 10, lean=0.03)
-    for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body"):
-        kf_bone(rig_capy, b, F_OUT0 + 40, rot=(0.0, 0.0, 0.0))
-    PA = Actor(rig_pigeon, "pigeon", (exit_p.x, exit_p.y), math.pi, ground)
-    CA = Actor(rig_capy, "capy", (exit_c.x, exit_c.y), math.pi, ground)
+        stand = cab_world(F_STOP, -0.085, -0.02, 0.008)
+        door = cab_world(F_STOP, DOOR_LX - 0.04, -0.02, 0.0)
+        door.z = zat(door.x, door.y) + 0.004
+        if kind == "pigeon":
+            pose_pigeon_seated(rig, f0, leg_angle=1.18, lean=0.06)
+            pose_pigeon_seated(rig, f0 + 10, leg_angle=0.0, lean=0.0)
+            key_pigeon_root_drop(rig, f0 + 10, 0.0)
+            for b in ("leg.L", "leg.R", "foot.L", "foot.R", "pelvis", "wing_upper.L", "wing_upper.R"):
+                kf_bone(rig, b, f0 + 10, rot=(0.0, 0.0, 0.0))
+        else:
+            pose_capybara_seated(rig, f0, lean=0.03)
+            for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body"):
+                kf_bone(rig, b, f0 + 10, rot=(0.0, 0.0, 0.0))
+        for k in range(0, 11, 2):                                   # seat -> standing on the cabin floor, turning to the door
+            e = (k / 10.0) ** 2 * (3 - 2 * k / 10.0)
+            pos = a.lerp(stand, e)
+            pos.z += math.sin(math.pi * e) * 0.010
+            kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, math.pi + 0.5 * math.pi * e))
+        for k in range(0, 7, 2):                                    # through the door, one small step down onto the deck
+            e = (k / 6.0) ** 2 * (3 - 2 * k / 6.0)
+            pos = stand.lerp(door, e)
+            kf_obj(rig, f0 + 10 + k, loc=tuple(pos), rot=(0, 0, 1.5 * math.pi))
+        ACT[kind] = Actor(rig, kind, (door.x, door.y), 1.5 * math.pi, ground)
+    top_deck_s = RACK[1] + 0.9
+    END_W["pigeon"] = walk_to(ACT["pigeon"], P_OUT + 17, [(top_p.x - 0.30, top_deck_s), SP["pigeon"]], start_yaw=1.5 * math.pi)
+    END_W["capy"] = walk_to(ACT["capy"], C_OUT + 17, [(top_p.x - 0.64, top_deck_s), SP["capy"]], start_yaw=1.5 * math.pi)
+    PA, CA = ACT["pigeon"], ACT["capy"]
+    print("[S05] walk to the rack ends", END_W)
+    T_PK = max(END_W.values()) + 6
     gx, gy = gate
-    PA.idle(F_OUT0 + 45, 1010, yaw=PA.face((gx, gy)))
-    CA.idle(F_OUT0 + 45, 1010, yaw=CA.face((gx, gy)))
-    timing.add_event("steps", 1011, dur=200)
-    # rental stand: the heroes walk over, take their gear from the rack, carry it to the gate
-    RS = Vector((2.7, -5.0, 0.0))
-    RS.z = zat(RS.x, RS.y)
-    build_chalet(col_env, "Rental_Stand", (RS.x + 1.5, RS.y - 0.2, zat(RS.x + 1.5, RS.y - 0.2) - 0.003), rot_z=math.pi / 2,
+    timing.add_event("steps", P_OUT + 17, dur=T_PK - P_OUT - 17)
+
+    # ---- the gear rack: the heroes take their gear, carry it to the start spot, put it down, step into it
+    zr = zat(RACK[0], RACK[1])
+    wood_m = get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))
+    build_chalet(col_env, "Rental_Stand", (-2.2, -3.4, zat(-2.2, -3.4) - 0.003), rot_z=-math.pi / 2,
                  w=0.9, d=0.55, h=0.28, scale=1.3, sign=["RENTAL"], mat_wall=(0.50, 0.25, 0.12))
     bmr = bmesh.new()
     for dx in (-0.35, 0.35):
         _box_to_bm(bmr, (dx, 0.0, 0.10), (0.02, 0.02, 0.20), 0)
     _box_to_bm(bmr, (0, 0.0, 0.19), (0.74, 0.02, 0.02), 0)
     _box_to_bm(bmr, (0, 0.0, 0.07), (0.74, 0.02, 0.02), 0)
-    _finish(col_env, bmr, "Rental_Rack", [get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))], loc=(RS.x, RS.y, RS.z))
-    wR_c = (RS.x - 0.30, RS.y - 0.30)
-    wR_p = (RS.x + 0.22, RS.y - 0.30)
-    CA.walk(1011, 1090, [wR_c], step_frames=2)
-    PA.walk(1011, 1090, [wR_p], step_frames=2)
-    CA.idle(1091, 1130, yaw=CA.face((RS.x, RS.y)), head_pitch=0.05)
-    PA.idle(1091, 1130, yaw=PA.face((RS.x, RS.y)), head_pitch=0.05)
-    CA.walk(1131, 1230, [(gx - 0.05, gy + 0.18)], step_frames=2)
-    PA.walk(1131, 1230, [(gx + 0.25, gy + 0.15)], step_frames=2)
-    timing.add_event("land", 1100, dur=10)
+    _finish(col_env, bmr, "Rental_Rack", [wood_m], loc=(RACK[0], RACK[1], zr))
     board = build_snowboard_capy(col_life, "S05_Snowboard", scale=1.6)
     skis = build_ski_pair(col_life, "S05_Skis", scale=1.4, srgb=(0.92, 0.18, 0.12))
-    board_c = bpy.data.objects.new("S05_Snowboard_Carry", board.data)
-    skis_c = bpy.data.objects.new("S05_Skis_Carry", skis.data)
-    col_life.objects.link(board_c)
-    col_life.objects.link(skis_c)
-    board_c.scale = (1.6,) * 3
-    skis_c.scale = (1.4,) * 3
-    def lerp_xy(a, b, f, f0, f1):
-        u = min(1.0, max(0.0, (f - f0) / float(f1 - f0)))
-        u = u * u * (3 - 2 * u)
-        return (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
-    gate_c, gate_p = (gx - 0.05, gy + 0.18), (gx + 0.25, gy + 0.15)
-    set_key_interp('BEZIER')
-    kf_obj(board_c, first, loc=(RS.x - 0.12, RS.y + 0.04, RS.z + 0.05), rot=(-1.30, 0, -0.2))
-    kf_obj(skis_c, first, loc=(RS.x + 0.12, RS.y + 0.04, RS.z + 0.05), rot=(-1.30, 0, 0.2))
-    kf_obj(board_c, 1100, loc=(RS.x - 0.12, RS.y + 0.04, RS.z + 0.05), rot=(-1.30, 0, -0.2))
-    kf_obj(skis_c, 1100, loc=(RS.x + 0.12, RS.y + 0.04, RS.z + 0.05), rot=(-1.30, 0, 0.2))
-    for f in range(1110, 1231, 6):
-        cx_, cy_ = lerp_xy(wR_c, gate_c, f, 1131, 1230)
-        px_, py_ = lerp_xy(wR_p, gate_p, f, 1131, 1230)
-        carry = 1.0 - min(1.0, max(0.0, (f - 1200) / 30.0))          # lower to the snow at the gate
-        kf_obj(board_c, f, loc=(cx_ + 0.05 * carry, cy_, zat(cx_, cy_) + 0.06 * carry), rot=(-1.1 * carry, 0, -math.pi / 2 * (1 - carry) - 0.2 * carry))
-        kf_obj(skis_c, f, loc=(px_ - 0.05 * carry, py_, zat(px_, py_) + 0.07 * carry), rot=(-1.1 * carry, 0, 0.2 * carry))
-    for o in (board_c, skis_c):
-        sc_ = o.scale[0]
-        kf_obj(o, 1259, scale=(sc_,) * 3)
-        kf_obj(o, 1260, scale=(0.0001,) * 3)
-    poles = [build_ski_pole(col_life, f"S05_Pole{t}", scale=1.8) for t in "LR"]
+    poles = [build_ski_pole(col_life, f"S05_Pole{t}", scale=1.05) for t in "LR"]
     board.parent = rig_capy
     board.location = (0, 0, 0)
     board.rotation_euler = (0, 0, -math.pi / 2)
     skis.parent = rig_pigeon
     skis.location = (0, 0, 0)
-    GEAR_ON = 1260
-    for o in (board, skis):
-        sc = o.scale[0]
-        kf_obj(o, first, scale=(0.0001,) * 3)
-        kf_obj(o, GEAR_ON - 1, scale=(0.0001,) * 3)
+    set_key_interp('BEZIER')
+    HIDE = (0.0001,) * 3
+    SC = {"capy": 1.6, "pigeon": 1.4}
+    # copies: on the rack (world), in the hands (child of the hero), lying in front of the feet (child of the hero)
+    board_r = bpy.data.objects.new("S05_Snowboard_Rack", board.data)
+    skis_r = bpy.data.objects.new("S05_Skis_Rack", skis.data)
+    board_h = bpy.data.objects.new("S05_Snowboard_Hold", board.data)
+    skis_h = bpy.data.objects.new("S05_Skis_Hold", skis.data)
+    for o_ in (board_r, skis_r, board_h, skis_h):
+        col_life.objects.link(o_)
+    board_h.parent, skis_h.parent = rig_capy, rig_pigeon
+    kf_obj(board_r, first, loc=(RACK[0] - 0.12, RACK[1] + 0.05, zr + 0.05), rot=(-1.30, 0, -0.2), scale=(1.6,) * 3)
+    kf_obj(skis_r, first, loc=(RACK[0] + 0.12, RACK[1] + 0.05, zr + 0.05), rot=(-1.30, 0, 0.2), scale=(1.4,) * 3)
+    for o_, kind in ((board_h, "capy"), (skis_h, "pigeon")):
+        kf_obj(o_, first, scale=HIDE, loc=(0, 0, 0), rot=(0, 0, 0))
+    # idle at the rack, then reach for the gear
+    TAKE = {"pigeon": T_PK + 10, "capy": T_PK + 14}
+    for A_, kind in ((PA, "pigeon"), (CA, "capy")):
+        A_.idle(END_W[kind] + 2, T_PK - 1, yaw=A_.face(RACK), head_pitch=0.15)
+        z_ = ground.z(A_.pos[0], A_.pos[1], default=0.0)
+        for f_ in (T_PK, T_PK + 30):
+            kf_obj(A_.rig, f_, loc=(A_.pos[0], A_.pos[1], z_), rot=(0.0, 0.0, A_.yaw))
+        tk_ = TAKE[kind]
+        for f_, v_ in ((T_PK, 0.0), (tk_ - 4, 1.0), (tk_ + 14, 0.45), (T_PK + 30, 0.45)):
+            if kind == "capy":
+                for b_ in ("arm.L", "arm.R"):
+                    kf_bone(A_.rig, b_, f_, rot=(-0.22 - 1.1 * v_, 0.0, 0.0))
+                kf_bone(A_.rig, "head", f_, rot=(0.25 * v_, 0.0, 0.0))
+            else:
+                kf_bone(A_.rig, "wing_upper.L", f_, rot=(0.9 * v_, -0.15 * v_, 0.0))
+                kf_bone(A_.rig, "wing_upper.R", f_, rot=(0.9 * v_, 0.15 * v_, 0.0))
+                kf_bone(A_.rig, "head", f_, rot=(0.30 * v_, 0.0, 0.0))
+    for o_, ob, loc_r, rot_r, sc_, kind in ((board_r, board_h, None, None, 1.6, "capy"), (skis_r, skis_h, None, None, 1.4, "pigeon")):
+        tk = TAKE[kind]
+        kf_obj(o_, tk - 1, scale=(sc_,) * 3)
+        kf_obj(o_, tk, scale=HIDE)
+        kf_obj(ob, tk - 1, scale=HIDE)
+        kf_obj(ob, tk, scale=(sc_,) * 3, loc=(0.10 if kind == "capy" else -0.08, -0.16, 0.10), rot=(-1.1, 0, 0.1))
+    timing.add_event("land", TAKE["capy"], dur=10)
+    # carry to the start spot (path start of the descent), put the gear down in front of the feet, step into it
+    GEAR_ON = 1275
+    LANE = 0.36                                    # capybara: west lane (west fork A), pigeon: east lane (east fork B) - they never cross
+    pts_c = offset_polyline(T0, LANE) + A[1:] + T1C[1:] + C[1:]
+    pts_p = offset_polyline(T0, -LANE) + B[1:] + T1[1:] + D[1:]
+    ST = {"pigeon": pts_p[0], "capy": pts_c[0]}
+
+    def head_of(pts):
+        return math.atan2(pts[1][0] - pts[0][0], -(pts[1][1] - pts[0][1]))
+    yaw_st = {"pigeon": head_of(pts_p), "capy": head_of(pts_c) + math.pi / 2}
+    carry_pose = {"capy": ((0.12, -0.03, 0.13), (-1.45, 0.0, 0.25)), "pigeon": ((-0.10, -0.03, 0.14), (-1.40, 0.0, -0.20))}
+    lay_pose = {"capy": ((0.0, -0.20, 0.006), (0.0, 0.0, -math.pi / 2)), "pigeon": ((0.0, -0.20, 0.004), (0.0, 0.0, 0.0))}
+    END_S = {}
+    for A_, kind in ((PA, "pigeon"), (CA, "capy")):
+        f_ = T_PK + 32
+        END_S[kind] = walk_to(A_, f_, [ST[kind]], start_yaw=A_.yaw)
+    print("[S05] carry to the start ends", END_S, " (gear on at", GEAR_ON, ")")
+    assert max(END_S.values()) + 30 < GEAR_ON, "no time left to put the gear down"
+    for A_, kind, ob in ((PA, "pigeon", skis_h), (CA, "capy", board_h)):
+        e_ = END_S[kind]
+        A_.idle(e_ + 2, GEAR_ON - 1, yaw=yaw_st[kind])
+        cl, cr = carry_pose[kind]
+        ll, lr = lay_pose[kind]
+        kf_obj(ob, TAKE[kind] + 14, loc=cl, rot=cr)
+        kf_obj(ob, e_ + 2, loc=cl, rot=cr)
+        kf_obj(ob, e_ + 18, loc=ll, rot=lr)
+        kf_obj(ob, GEAR_ON - 12, loc=ll, rot=lr)
+        kf_obj(ob, GEAR_ON - 1, loc=(0, 0, 0.004), rot=lr)
+        kf_obj(ob, GEAR_ON - 1, scale=(SC[kind],) * 3)
+        kf_obj(ob, GEAR_ON, scale=HIDE)
+    for o, kind in ((board, "capy"), (skis, "pigeon")):
+        sc = SC[kind]
+        kf_obj(o, first, scale=HIDE)
+        kf_obj(o, GEAR_ON - 1, scale=HIDE)
         kf_obj(o, GEAR_ON, scale=(sc,) * 3)
     for t, pole in zip("LR", poles):
         bn = rig_pigeon.data.bones[f"wing_lower.{t}"]
         tail = Vector(bn.tail_local)
         sc = pole.scale[0]
-        set_child_of_bone(pole, rig_pigeon, f"wing_lower.{t}", fit_loc=tuple(tail + Vector((0, -0.004, -0.004))), fit_rot_euler=(0.5, 0, 0))
-        kf_obj(pole, first, scale=(0.0001,) * 3)
-        kf_obj(pole, GEAR_ON - 1, scale=(0.0001,) * 3)
+        # held like a skier's poles: grip in the wing tip, the pole leans back at ~35 deg and its basket reaches the snow
+        a_ = 0.075
+        set_child_of_bone(pole, rig_pigeon, f"wing_lower.{t}", fit_loc=tuple(tail + Vector((0, 0.82 * a_, -0.57 * a_))),
+                          fit_rot_euler=(0.96, 0, 0.10 if t == "L" else -0.10))
+        kf_obj(pole, first, scale=HIDE)
+        kf_obj(pole, GEAR_ON - 1, scale=HIDE)
         kf_obj(pole, GEAR_ON, scale=(sc,) * 3)
     timing.add_event("land", GEAR_ON, dur=10)
     timing.add_event("bindings", GEAR_ON, dur=48)
-    PA.idle(1231, 1299, yaw=0.0)
-    CA.idle(1231, 1299, yaw=0.0)
-    key_pigeon_root_drop(rig_pigeon, GEAR_ON - 1, 0.0)             # the skis appear under the pigeon: lift it onto them
+    key_pigeon_root_drop(rig_pigeon, GEAR_ON - 1, 0.0)             # the skis come on under the pigeon: lift it onto them
     key_pigeon_root_drop(rig_pigeon, GEAR_ON + 8, -0.0187)
     key_pigeon_root_drop(rig_pigeon, 1299, -0.0187)
+    GEAR_T = {"on": GEAR_ON, "take": dict(TAKE)}
 
     # ------------------------------------------------------------------ the descent
-    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2350, 3300, 5330
-    pts_c = offset_polyline(T0, -0.14) + A[1:] + T1C[1:] + C[1:]
-    pts_p = offset_polyline(T0, 0.14) + B[1:] + T1[1:] + D[1:]
+    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2350, 3300, 5400
+    G_P, G_C = 5090, 5170                          # the pigeon, then the capybara ride through the finish gate
+    F_MC, F_MP = 3700, 3740                       # capybara / pigeon reach the junction: "the merge" (frame ~3740)
+    F_X, W_SLOW, VS = 4700, 80, 0.014             # the arch moment: centre frame, half-length of the slow motion, speed inside it (BU/frame)
+    path_c, cum_c = sample_path(pts_c, step=0.05)
+    path_p, cum_p = sample_path(pts_p, step=0.05)
+
+    def s_near(path, cum, x, y, s_min=0.0):
+        best = None
+        for q_, s_ in zip(path, cum):
+            if s_ < s_min:
+                continue
+            d_ = (q_.x - x) ** 2 + (q_.y - y) ** 2
+            if best is None or d_ < best[0]:
+                best = (d_, s_)
+        return best[1]
     lens = {k: sample_path(v, step=0.05)[1][-1] for k, v in SEG.items()}
-    sR = lens['T0'] + lens['A']
-    sRp = lens['T0'] + lens['B']
     print("[S05] lengths", {k: round(v, 1) for k, v in lens.items()})
-    L_AIR, LIP = 3.8, 7.0
-    cap_a = [(F_D0, 0.0), (F_T0, 0.0), (F_FORK, lens['T0']), (F_R, sR)]
-    f_lip = F_R + 150
-    f_land = f_lip + 84
-    cap_a += [(f_lip, sR + LIP), (f_land, sR + LIP + L_AIR), (f_land + 130, sR + lens['T1C']), (F_END, sR + lens['T1C'] + lens['C'])]
-    pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, lens['T0']), (F_R - 110, sRp),
-             (F_R + 60, sRp + 4.0), (f_lip + 42, sRp + 9.5), (f_land + 180, sRp + lens['T1']), (F_END + 10, sRp + lens['T1'] + lens['D'])]
+    sT0c, sT0p = s_near(path_c, cum_c, *A[0]), s_near(path_p, cum_p, *B[0])
+    sRc, sRp = s_near(path_c, cum_c, *A[-1], s_min=sT0c + 5), s_near(path_p, cum_p, *B[-1], s_min=sT0p + 5)
+    sJc, sJp = s_near(path_c, cum_c, *J, s_min=sRc + 5), s_near(path_p, cum_p, *J, s_min=sRp + 5)
+    s_cx, s_px = s_near(path_c, cum_c, 0.0, YS, s_min=sJc + 5), s_near(path_p, cum_p, 0.0, YS, s_min=sJp + 5)
+    s_gc, s_gp = s_near(path_c, cum_c, 1.15, FIN[1], s_min=s_cx + 3), s_near(path_p, cum_p, -0.3, FIN[1], s_min=s_px + 3)
+    Lc, Lp = cum_c[-1], cum_p[-1]
+    print(f"[S05] capy: T0 {sT0c:.1f} A-end {sRc:.1f} junction {sJc:.1f} arch {s_cx:.1f} finish {s_gc:.1f} end {Lc:.1f}")
+    print(f"[S05] pigeon: T0 {sT0p:.1f} B-end {sRp:.1f} junction {sJp:.1f} arch {s_px:.1f} finish {s_gp:.1f} end {Lp:.1f}")
+    cap_a = [(F_D0, 0.0), (F_T0, 0.0), (F_FORK, sT0c), (F_R, sRc), (F_MC, sJc), (F_X - W_SLOW, s_cx - VS * W_SLOW), (F_X + W_SLOW, s_cx + VS * W_SLOW),
+             (G_C, s_gc), (F_END, Lc)]
+    pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, sT0p), (F_R - 110, sRp), (F_MP, sJp), (F_X - W_SLOW, s_px - VS * W_SLOW), (F_X + W_SLOW, s_px + VS * W_SLOW),
+             (G_P, s_gp), (F_END + 10, Lp)]
+    print(f"[S05] speeds BU/frame: capy J->arch {(s_cx - VS * W_SLOW - sJc) / (F_X - W_SLOW - F_MC):.3f}, arch->gate {(s_gc - s_cx - VS * W_SLOW) / (G_C - F_X - W_SLOW):.3f}, "
+          f"run-out {(Lc - s_gc) / (F_END - G_C):.3f}; pigeon J->arch {(s_px - VS * W_SLOW - sJp) / (F_X - W_SLOW - F_MP):.3f}, arch->gate {(s_gp - s_px - VS * W_SLOW) / (G_P - F_X - W_SLOW):.3f}, "
+          f"run-out {(Lp - s_gp) / (F_END + 10 - G_P):.3f}")
     s_cap = anchors_fn(cap_a, smooth=24)
     s_pig = anchors_fn(pig_a, smooth=24)
     rp_c = RiderPath(pts_c, F_D0, F_END, s_fn=s_cap)
     rp_p = RiderPath(pts_p, F_D0, F_END + 10, s_fn=s_pig)
 
-    def airs_for(s_fn, segs, base_s):
-        out = []
-        for nm, sl, hk in KICKERS:
-            if nm in segs:
-                out.append((nm, _frame_of_s(s_fn, base_s[nm] + sl, F_D0, F_END)))
-        return out
-    base_c = {'A': lens['T0'], 'T1C': sR, 'C': sR + lens['T1C']}
-    base_p = {'B': lens['T0'], 'T1': sRp, 'D': sRp + lens['T1']}
-    ac = airs_for(s_cap, ('A', 'T1C', 'C'), base_c)
-    ap = airs_for(s_pig, ('B', 'D'), base_p)
-    print("[S05] capy kicker frames", ac, "pigeon", ap)
-    spec_c = {'A': [(26, 0.12), (30, 0.14)], 'T1C': [(84, 0.50)], 'C': [(32, 0.20)]}
-    cap_air = []
-    cnt = {}
-    for nm, fl in ac:
-        k = cnt.get(nm, 0)
-        cnt[nm] = k + 1
-        spec = spec_c[nm][min(k, len(spec_c[nm]) - 1)]
-        d = {'f0': fl, 'f1': fl + spec[0], 'h': spec[1]}
-        if nm == 'T1C':
-            d['flip'] = 1.0
-        elif nm == 'A' and k == 0:
-            d['spin'] = 1.0
-        elif nm == 'A':
-            d['flip'] = 1.0
-        elif nm == 'C':
-            d['spin'] = 1.0
-        cap_air.append(d)
-    pig_air = [{'f0': fl, 'f1': fl + 34, 'h': 0.16, 'spin': 1.0 if nm == 'D' else 0.0} for nm, fl in ap]
+    # jumps: ramps (KICKERS) -> the trick sets the airtime / height; the arch flip is added by hand
+    base_c = {'A': sT0c}
+    base_p = {'B': sT0p}
+    cap_air, pig_air = [], []
+    for nm, sl, trick in KICKERS:
+        sp = TRICKS[trick]
+        if nm in base_c:
+            f0 = _frame_of_s(s_cap, base_c[nm] + sl, F_D0, F_END)
+            d = {'f0': f0, 'f1': f0 + sp['frames'], 'h': sp['arc'], 'trick': trick}
+            d['flip' if trick == 'flip' else 'spin'] = 1.0
+            if trick == 'hop':
+                d.pop('spin', None)
+            else:
+                d['rot'] = (0.16, 0.86)                  # the rotation starts after take-off and is finished before the landing
+            cap_air.append(d)
+        else:
+            f0 = _frame_of_s(s_pig, base_p[nm] + sl, F_D0, F_END)
+            pig_air.append({'f0': f0, 'f1': f0 + sp['frames'], 'h': sp['arc'], 'trick': trick, 'spin': 1.0 if trick == 'spin' else 0.0,
+                            **({'rot': (0.16, 0.86)} if trick == 'spin' else {})})
+    # the arch (slow motion F_X +- 80): the capybara leaves the west lip (x = -1) and flies over the roof of the tunnel (landing at x = +1) in a full BACK flip
+    # that only runs in the middle of the flight; the pigeon takes off from the kicker inside the tunnel (lip 0.46 before the middle) and spins once
+    # around its own axis, landing 0.49 behind the middle: both are in the air at the same time
+    f_lip = _frame_of_s(s_cap, s_cx - ARCH['xr'] + 0.02, F_D0, F_END)
+    f_land = _frame_of_s(s_cap, s_cx + ARCH['xr'] - 0.02, F_D0, F_END)
+    cap_air.append({'f0': f_lip, 'f1': f_land, 'h': 0.62, 'flip': -1.0, 'rot': (0.14, 0.88), 'trick': 'arch'})
+    pig_air.append({'f0': _frame_of_s(s_pig, s_px - ARCH['tk_lip'], F_D0, F_END + 10), 'f1': _frame_of_s(s_pig, s_px + 0.49, F_D0, F_END + 10),
+                    'h': 0.15, 'spin': 1.0, 'rot': (0.10, 0.90), 'trick': 'tunnel'})
+    print("[S05] capy jumps", [(a['f0'], a['f1'], a['trick']) for a in cap_air], "pigeon", [(a['f0'], a['f1'], a['trick']) for a in pig_air],
+          "arch lip/land", f_lip, f_land, "pigeon in the groove at", _frame_of_s(s_pig, s_px, F_D0, F_END + 10))
     poses_c, poses_p = {}, {}
     animate_rider(rig_capy, ground, pts_c, F_D0, F_END, s_fn=s_cap, step=3, carve=0.40, air=cap_air, hide_outside=False,
-                  yaw_off=math.pi / 2, poses=poses_c)
-    animate_rider(rig_pigeon, ground, pts_p, F_D0, F_END + 10, s_fn=s_pig, step=3, carve=0.40, air=pig_air, hide_outside=False, poses=poses_p)
-    # tracks in the snow: two ski lines for the pigeon, one wide board line for the capybara (they appear behind the riders)
-    build_trails(col_env, "S05_Trail_Board", poses_c, ground, [(0.0, 0.062)], F_D0, F_END, timing.total())
-    build_trails(col_env, "S05_Trail_Skis", poses_p, ground, [(-0.017, 0.014), (0.017, 0.014)], F_D0, F_END + 10, timing.total())
+                  yaw_off=math.pi / 2, poses=poses_c, air_dense=True)
+    animate_rider(rig_pigeon, ground_p, pts_p, F_D0, F_END + 10, s_fn=s_pig, step=3, carve=0.40, air=pig_air, hide_outside=False, poses=poses_p, air_dense=True)
+    # the snowboarder stands SIDEWAYS on the board: animate_rider turns the model by yaw_off about the world Z axis, which also swapped
+    # the pitch and flip axes (the capybara rolled like a log on slopes and landings).  Re-key with the right order: heading, then
+    # pitch / bank in the heading frame, then the model's quarter turn.
+    prev_e = None
+    for f in sorted(poses_c):
+        (px_, py_, pz_), (rx_, ry_, rz_) = poses_c[f]
+        Hh = rz_ - math.pi / 2
+        R_ = Matrix.Rotation(Hh, 4, 'Z') @ Matrix.Rotation(ry_, 4, 'Y') @ Matrix.Rotation(rx_, 4, 'X') @ Matrix.Rotation(math.pi / 2, 4, 'Z')
+        e_ = R_.to_euler('XYZ', prev_e) if prev_e is not None else R_.to_euler('XYZ')
+        prev_e = e_
+        kf_obj(rig_capy, f, loc=(px_, py_, pz_), rot=(e_.x, e_.y, e_.z))
+    # tracks in the snow (lifted above the piste ribbon)
+    build_trails(col_env, "S05_Trail_Board", poses_c, ground, [(0.0, 0.062)], F_D0, F_END, timing.total(), lift=0.009)
+    build_trails(col_env, "S05_Trail_Skis", poses_p, ground_p, [(-0.017, 0.014), (0.017, 0.014)], F_D0, F_END + 10, timing.total(), lift=0.009)
     in_air = lambda f, airs: any(a['f0'] - 2 <= f <= a['f1'] + 2 for a in airs)
+    landing = lambda f, airs: any(a['f1'] + 2 < f <= a['f1'] + 16 for a in airs)
     for f in range(F_D0 + 3, F_END + 11, 3):
         sec = f / 24.0
         a_c, a_p = in_air(f, cap_air), in_air(f, pig_air)
-        pose_pigeon_ski(rig_pigeon, f, crouch=0.55 if a_p else 0.40 + 0.08 * math.sin(sec * 1.1), lean=0.30 + 0.06 * math.sin(sec * 1.5),
-                        push=0.0 if a_p else math.sin(sec * 3.4), spread=0.55 if a_p else 0.18)
-        pose_capybara_seated(rig_capy, f, lean=0.14 + 0.05 * math.sin(sec * 1.2), foot_tuck=0.0)
-        kf_bone(rig_capy, "arm.L", f, rot=(-1.1 if a_c else -0.5 + 0.2 * math.sin(sec * 2.0), 0.0, 0.0))
-        kf_bone(rig_capy, "arm.R", f, rot=(-1.1 if a_c else -0.5 - 0.2 * math.sin(sec * 2.0), 0.0, 0.0))
+        l_c, l_p = landing(f, cap_air), landing(f, pig_air)
+        pose_pigeon_ski(rig_pigeon, f, crouch=0.55 if a_p else (0.85 if l_p else 0.40 + 0.08 * math.sin(sec * 1.1)),
+                        lean=0.30 + 0.06 * math.sin(sec * 1.5), push=0.0 if (a_p or l_p) else math.sin(sec * 3.4), spread=0.55 if a_p else 0.18)
+        pose_capybara_seated(rig_capy, f, lean=0.32 if l_c else 0.14 + 0.05 * math.sin(sec * 1.2), foot_tuck=0.0)
+        kf_bone(rig_capy, "arm.L", f, rot=(-1.1 if a_c else (-0.9 if l_c else -0.5 + 0.2 * math.sin(sec * 2.0)), 0.0, 0.0))
+        kf_bone(rig_capy, "arm.R", f, rot=(-1.1 if a_c else (-0.9 if l_c else -0.5 - 0.2 * math.sin(sec * 2.0)), 0.0, 0.0))
         kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.3 * math.sin(sec * 2.3), 0.0))
         kf_bone(rig_capy, "ear.R", f, rot=(0.0, -0.3 * math.sin(sec * 2.3 + 1), 0.0))
-    for f in (F_R - 90, f_lip - 30):
-        kf_bone(rig_pigeon, "head", f, rot=(-0.15, 0.0, 0.0))
-    kf_bone(rig_pigeon, "head", f_lip + 30, rot=(-0.7, 0.0, 0.0))
-    kf_bone(rig_pigeon, "head", f_lip + 62, rot=(0.1, 0.0, 0.0))
-    timing.add_event("land", f_land, dur=10)
+    for a in cap_air + pig_air:
+        timing.add_event("land", a['f1'], dur=10)
+    # the pigeon looks down into the groove, then up at the capybara flying over
+    f_pg = _frame_of_s(s_pig, s_px, F_D0, F_END + 10)
+    for f_, v_ in ((f_pg - 90, -0.15), (f_pg - 25, -0.15), (f_pg + 10, -0.75), (f_pg + 60, 0.1)):
+        kf_bone(rig_pigeon, "head", f_, rot=(v_, 0.0, 0.0))
+    timing.add_event("slowmo", F_X - W_SLOW, dur=2 * W_SLOW)
 
     pc_end = Vector(poses_c[max(poses_c)][0])
     pp_end = Vector(poses_p[max(poses_p)][0])
@@ -747,13 +1386,46 @@ def build_scene_05(hero_lib):
         key_pigeon_root_drop(rig_pigeon, f_, 0.0)
     C2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
     P2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
-    VILLAGE = (0.0, -144.9)
-    C2.walk(F_W0, F_W1, [(VILLAGE[0] - 0.45, VILLAGE[1])], step_frames=2)
-    P2.walk(F_W0, F_W1, [(VILLAGE[0] + 0.45, VILLAGE[1])], step_frames=2)
+    VILLAGE = (0.0, -144.9 - VSH)
+    for A_, vx in ((C2, 0.45), (P2, -0.45)):             # they finished side by side (capybara east): walk on without crossing
+        pts_w = [(VILLAGE[0] + vx, VILLAGE[1])]
+        L_ = math.hypot(pts_w[0][0] - A_.pos[0], pts_w[0][1] - A_.pos[1])
+        fn = animate_pigeon_walk if A_.kind == "pigeon" else animate_capybara_walk
+        last_ = fn(A_.rig, F_W0, F_W1, [A_.pos, (pts_w[0][0], pts_w[0][1], 0.0)], ground=A_.g, step_frames=2,
+                   stride_len=0.17 if A_.kind == "pigeon" else 0.15, start_yaw=A_.yaw)
+        A_.pos, A_.yaw = (last_[0], last_[1], 0.0), last_[3]
+        print(f"[S05] village walk {A_.kind}: {L_:.2f} BU in {F_W1 - F_W0} frames = {L_ / (F_W1 - F_W0):.4f} BU/frame")
     C2.idle(F_W1 + 1, last, yaw=0.0, head_pitch=-0.25)
     P2.idle(F_W1 + 1, last, yaw=0.0, head_pitch=-0.25)
     timing.add_event("steps", F_W0, dur=F_W1 - F_W0)
     timing.add_event("sled_run", F_D0, dur=2000)
+
+    # the yaw keys of the different animators (idle / walk / ride) were computed independently and could differ by 2*pi: the rig then spun a full
+    # turn between two keys (frame ~1276, before the start).  Make every yaw key the shortest way round from the previous one.
+    from core.compat import _fcurves_of as _fcz
+    for rig_ in (rig_capy, rig_pigeon):
+        for fc in _fcz(rig_):
+            if fc.data_path != "rotation_euler" or fc.array_index != 2:
+                continue
+            off, prev_v, fixed = 0.0, None, 0
+            for kp in sorted(fc.keyframe_points, key=lambda k_: k_.co.x):
+                v = kp.co.y + off
+                if prev_v is not None:
+                    while v - prev_v > math.pi:
+                        v -= 2 * math.pi
+                        off -= 2 * math.pi
+                    while v - prev_v < -math.pi:
+                        v += 2 * math.pi
+                        off += 2 * math.pi
+                sh = v - kp.co.y
+                if abs(sh) > 1e-9:
+                    kp.co.y += sh
+                    kp.handle_left.y += sh
+                    kp.handle_right.y += sh
+                    fixed += 1
+                prev_v = v
+            fc.update()
+            print(f"[S05] yaw keys unwrapped on {rig_.name}: {fixed}")
 
     # ------------------------------------------------------------------ life
     full = T0 + A[1:] + T1C[1:] + C[1:]
@@ -765,17 +1437,18 @@ def build_scene_05(hero_lib):
         pr = random_person(col_life, f"S05_NPC{j}", rng, gear=kind, pose="crouch", scale=1.0)
         animate_rider(pr["root"], ground, pts, f0, f0 + 1300, 'lin', carve=0.45)
         ride_xy += [(q.x, q.y) for q in sample_path(pts, step=0.5)[0]]
-    for j in range(12):
+    for j in range(12):                                          # people waiting at the start: west of the gate, away from the walking lines
         pr = random_person(col_life, f"S05_Crowd{j}", rng, pose="stand", scale=1.0)
-        x = gate[0] + rng.uniform(-3.8, 3.8)
-        y = gate[1] + rng.uniform(-1.0, 3.5)
+        x, y = gate[0] - rng.uniform(1.4, 5.0), gate[1] + rng.uniform(3.6, 7.5)
+        while math.hypot(x + 3.5, y - 3.0) < 1.3:
+            x, y = gate[0] - rng.uniform(1.4, 5.0), gate[1] + rng.uniform(3.6, 7.5)
         pr["root"].location = (x, y, zat(x, y))
         pr["root"].rotation_euler = (0, 0, rng.uniform(0, 6.28))
     for j in range(16):
         pr = random_person(col_life, f"S05_Plaza{j}", rng, pose="stand", scale=1.0)
-        x, y = rng.uniform(-5, 5), rng.uniform(-146.0, -141.0)
+        x, y = rng.uniform(-5, 5), rng.uniform(-146.0 - VSH, -141.0 - VSH)
         while abs(x) < 1.7 or min(math.hypot(x - q.x, y - q.y) for q in (pc_end, pp_end)) < 1.2:
-            x, y = rng.uniform(-5, 5), rng.uniform(-146.0, -141.0)
+            x, y = rng.uniform(-5, 5), rng.uniform(-146.0 - VSH, -141.0 - VSH)
         pr["root"].location = (x, y, zat(x, y))
         pr["root"].rotation_euler = (0, 0, rng.uniform(0, 6.28))
     for i in range(8):
@@ -783,7 +1456,43 @@ def build_scene_05(hero_lib):
         fly_bird(b, [(first + 20 * i, (-6.0 + 0.5 * i, -30.0, 27.0)), (2500 + 20 * i, (-2.0, -80.0, 14.0)), (5000 + 20 * i, (1.0, -140.0, 6.0))], flap_hz=5.5 + 0.4 * i)
 
     # ------------------------------------------------------------------ cameras
+    from core.camera import _hermite_eval
     K = dict(pullback=1.0, lens_scale=1.0, ground=ground)
+    prev_end = [None]
+    SOFT = 14                                     # frames over which a new shot glides out of the framing of the previous one
+
+    def shot(tag, f0, cam_keys, tgt_keys, lens=30, fstop=6, shake=0.003, seed=0, name=None, soft=True, lens_keys=None):
+        """add_shot + soft cut: the first SOFT frames blend from where the previous camera stopped (position AND look-at point) into
+        this shot's own path, so the picture never jumps between two framings (only when they are close; far cuts stay cuts)."""
+        ck = [(f, Vector(p)) for f, p in cam_keys]
+        tk = [(f, Vector(p)) for f, p in tgt_keys]
+        f1 = max(ck[-1][0], tk[-1][0])
+        if soft and prev_end[0] is not None:
+            c0, t0 = prev_end[0]
+            cn, tn = _hermite_eval(ck, f0), _hermite_eval(tk, f0)
+            if (c0 - cn).length < 9.0 and (t0 - tn).length < 9.0:
+                ang = math.degrees((t0 - c0).angle(tn - cn)) if (t0 - c0).length > 1e-6 and (tn - cn).length > 1e-6 else 0.0
+                # the glide is as long as the change needs: at most ~1 degree of turn and ~0.06 BU of travel per frame on average
+                blend = int(min(100, max(SOFT, ang / 0.7, (c0 - cn).length / 0.04)))
+                blend = min(blend, max(10, int((f1 - f0) * 0.5)))
+                d0, l0 = (t0 - c0).normalized(), (t0 - c0).length
+                ck2, tk2 = [], []
+                for f in range(int(f0), int(f1) + 1, 2):
+                    u = min(1.0, (f - f0) / float(blend))
+                    e = u * u * u * (u * (6 * u - 15) + 10)
+                    cf, tf = _hermite_eval(ck, f), _hermite_eval(tk, f)
+                    cc = c0.lerp(cf, e)
+                    d1, l1 = (tf - cf).normalized(), (tf - cf).length
+                    qd = Quaternion().slerp(d0.rotation_difference(d1), e)       # the aim turns at a steady rate instead of sweeping past the camera
+                    ck2.append((f, cc))
+                    tk2.append((f, cc + (qd @ d0) * (l0 + (l1 - l0) * e)))
+                if ck2[-1][0] != f1:
+                    ck2.append((f1, _hermite_eval(ck, f1)))
+                    tk2.append((f1, _hermite_eval(tk, f1)))
+                ck, tk = ck2, tk2
+        prev_end[0] = (_hermite_eval(ck, f1).copy(), _hermite_eval(tk, f1).copy())
+        return add_shot(scene, col_cams, tag, f0, [(f, tuple(p)) for f, p in ck], [(f, tuple(p)) for f, p in tk], lens=lens, fstop=fstop,
+                        shake=shake, seed=seed, name=name or f"S05_{tag}", lens_keys=lens_keys, **K)
 
     def cab_pt(f, dx=0.0, dy=0.0, dz=0.14):
         p, yaw, _ = cab_frame(0, f)
@@ -791,143 +1500,225 @@ def build_scene_05(hero_lib):
 
     def gz(x, y, dz=0.0):
         return ground.z(x, y, default=0.0) + dz
-    add_shot(scene, col_cams, "01_CabinFront", 1, [(1, cab_pt(1, 0.10, 0.62, 0.16)), (160, cab_pt(160, -0.10, 0.58, 0.14)), (300, cab_pt(300, 0.12, 0.60, 0.16))],
-             [(1, cab_pt(1, 0.0, -0.07, 0.07)), (160, cab_pt(160, 0.0, -0.07, 0.07)), (300, cab_pt(300, 0.0, -0.07, 0.07))], lens=30, fstop=4, seed=51, name="S05_01_CabinFront", **K)
-    add_shot(scene, col_cams, "02_OutsideSide", 301, [(301, cab_pt(301, 1.2, -0.9, 0.35)), (430, cab_pt(430, 1.5, 0.2, 0.3)), (560, cab_pt(560, 1.3, 1.0, 0.45))],
-             [(301, cab_pt(301)), (430, cab_pt(430)), (560, cab_pt(560))], lens=40, fstop=6, seed=52, name="S05_02_OutsideSide", **K)
-    add_shot(scene, col_cams, "03_Valley", 561, [(561, cab_pt(561, 0.0, 0.10, 0.14)), (700, cab_pt(700, 0.0, 0.12, 0.17)), (780, cab_pt(780, 0.0, 0.10, 0.14))],
-             [(561, cab_pt(561, 0.0, -0.6, -0.3)), (700, cab_pt(700, -0.4, -1.0, -0.4)), (780, cab_pt(780, 0.4, -0.8, -0.3))], lens=20, fstop=7, seed=53, name="S05_03_Valley", **K)
-    add_shot(scene, col_cams, "04_TowerBelow", 781, [(781, cab_pt(781, 0.8, -2.5, -0.1)), (860, cab_pt(860, 0.8, -1.3, 0.0)), (945, cab_pt(945, 0.9, 0.8, 0.2))],
-             [(781, cab_pt(781)), (860, cab_pt(860)), (945, cab_pt(945))], lens=32, fstop=6, seed=54, name="S05_04_TowerBelow", **K)
-    tp = lift_cable(1.0)
-    add_shot(scene, col_cams, "05_SummitExit", 946, [(946, (tp.x + 1.2, tp.y - 1.4, gz(tp.x + 1.2, tp.y - 1.4, 0.35))), (1050, (tp.x + 0.9, tp.y - 1.6, gz(tp.x + 0.9, tp.y - 1.6, 0.30))), (1120, (tp.x + 0.2, tp.y - 1.8, gz(tp.x + 0.2, tp.y - 1.8, 0.32)))],
-             [(946, (tp.x + 0.35, tp.y - 0.58, gz(tp.x, tp.y, 0.10))), (1050, (tp.x + 0.0, tp.y - 0.65, gz(tp.x, tp.y, 0.10))), (1120, (gate[0] + 1.0, gate[1], gz(gate[0], gate[1], 0.1)))],
-             lens=32, fstop=5, shake=0.003, seed=55, name="S05_05_SummitExit", **K)
-    add_shot(scene, col_cams, "06_Gate", 1121, [(1121, (gate[0] - 0.6, gate[1] + 2.0, gz(gate[0] - 0.6, gate[1] + 2.0, 0.4))), (1220, (gate[0] - 0.2, gate[1] + 1.2, gz(gate[0], gate[1] + 1.2, 0.25))), (1299, (gate[0] + 1.6, gate[1] + 1.0, gz(gate[0], gate[1], 0.2)))],
-             [(1121, (gate[0] + 0.5, gate[1], gz(gate[0], gate[1], 0.1))), (1220, (gate[0] + 0.1, gate[1], gz(gate[0], gate[1], 0.1))), (1299, (gate[0], gate[1], gz(gate[0], gate[1], 0.08)))],
-             lens=34, fstop=5, shake=0.003, seed=56, name="S05_06_Gate", **K)
+    # the lines of the gondola: up cabin x+0, down cabin x+0.6, masts at x-0.4 / x+1.0 -> the outside shots stay WEST of everything (x-1.05 or more)
+    shot("01_CabinFront", 1, [(1, cab_pt(1, 0.10, 0.62, 0.16)), (160, cab_pt(160, -0.10, 0.58, 0.14)), (300, cab_pt(300, 0.12, 0.60, 0.16))],
+         [(1, cab_pt(1, 0.0, -0.07, 0.07)), (160, cab_pt(160, 0.0, -0.07, 0.07)), (300, cab_pt(300, 0.0, -0.07, 0.07))], lens=30, fstop=4, seed=51, name="S05_01_CabinFront")
+    # ascent: every cut keeps the viewing direction (front of the cabin -> its west side -> out of the window towards the east -> the east side of the tower)
+    # (cabin-relative from the very first frame: it starts exactly where shot 1 stopped and glides round the front corner to the west side)
+    shot("02_OutsideSide", 301, [(301, cab_pt(301, 0.12, 0.60, 0.16)), (345, cab_pt(345, -0.62, 0.66, 0.28)), (400, cab_pt(400, -1.15, 0.30, 0.32)),
+                                 (470, cab_pt(470, -1.3, -0.3, 0.32)), (560, cab_pt(560, -1.2, 0.5, 0.40))],
+         [(301, cab_pt(301, 0.0, -0.07, 0.07)), (345, cab_pt(345, 0.0, -0.03, 0.10)), (400, cab_pt(400)), (470, cab_pt(470)), (560, cab_pt(560))],
+         lens=30, fstop=6, seed=52, name="S05_02_OutsideSide", soft=False, lens_keys=[(301, 30.0), (400, 40.0), (560, 40.0)])
+    shot("03_Valley", 561, [(561, cab_pt(561, 0.0, 0.10, 0.14)), (700, cab_pt(700, 0.0, 0.12, 0.17)), (780, cab_pt(780, 0.0, 0.10, 0.14))],
+         [(561, cab_pt(561, 0.0, -0.6, -0.3)), (700, cab_pt(700, -0.4, -1.0, -0.4)), (780, cab_pt(780, -0.2, -0.8, -0.3))], lens=20, fstop=7, seed=53, name="S05_03_Valley", soft=False)
+    shot("04_TowerBelow", 781, [(781, cab_pt(781, 1.18, 2.0, -0.05)), (860, cab_pt(860, 1.18, 1.0, 0.0)), (945, cab_pt(945, 1.18, 0.0, 0.2))],
+         [(781, cab_pt(781)), (860, cab_pt(860)), (945, cab_pt(945))], lens=32, fstop=6, seed=54, name="S05_04_TowerBelow", soft=False)
+    # summit: the heroes leave through the west door, cross the deck, take the gear from the rack next to the start gate and carry it to the gate
+    zt = ground.z(top_p.x, top_p.y - 0.8, default=SUMMIT_Z)
+    shot("05_SummitExit", 946, [(946, (top_p.x + 1.5, top_p.y - 1.9, zt + 0.35)), (1020, (top_p.x + 1.2, top_p.y - 2.0, zt + 0.30)), (T_PK, (top_p.x + 0.6, top_p.y - 1.6, zt + 0.26))],
+         [(946, (top_p.x - 0.1, top_p.y - 0.1, zt + 0.10)), (1020, (top_p.x - 0.4, top_p.y - 0.8, zt + 0.08)), (T_PK, (RACK[0] + 0.05, RACK[1] + 0.45, zt + 0.08))],
+         lens=32, fstop=5, shake=0.003, seed=55, name="S05_05_SummitExit")
+    # the three summit shots all stay east of the heroes (looking west), then the camera rises behind the start line, looking south the way the descent goes
+    shot("06_Rack", T_PK + 1, [(T_PK + 1, (RACK[0] + 1.45, RACK[1] - 0.5, zt + 0.22)), (T_PK + 40, (RACK[0] + 1.35, RACK[1] - 0.35, zt + 0.20))],
+         [(T_PK + 1, (RACK[0] + 0.05, RACK[1] + 0.35, zt + 0.08)), (T_PK + 40, (RACK[0] + 0.05, RACK[1] + 0.35, zt + 0.09))], lens=34, fstop=4, shake=0.002, seed=56, name="S05_06_Rack")
+    shot("07_Carry", T_PK + 41, [(T_PK + 41, (RACK[0] + 1.35, RACK[1] - 0.35, zt + 0.20)), (T_PK + 110, (RACK[0] + 1.1, RACK[1] + 1.3, zt + 0.30)),
+                                 (GEAR_ON, (gate[0] + 1.0, gate[1] + 2.6, zt + 0.30)), (1299, (gate[0] + 0.9, gate[1] + 2.7, zt + 0.30))],
+         [(T_PK + 41, (RACK[0] - 0.4, RACK[1] + 0.3, zt + 0.08)), (GEAR_ON, (gate[0] + 0.1, gate[1] + 0.7, zt + 0.08)), (1299, (gate[0] + 0.1, gate[1] + 0.7, zt + 0.08))],
+         lens=34, fstop=5, shake=0.002, seed=57, name="S05_07_Carry")
 
-    def relp(rp, f, back, side, up):
-        p = rp.pos(f)
-        d = rp.dir(f)
-        q = p - d * back + Vector((d.y, -d.x, 0)) * side
-        return (q.x, q.y, ground.z(q.x, q.y, default=0.0) + up)
+    # ------------------------------------------------------------------ the descent cameras
+    # Few, long shots.  Inside one shot the camera only glides slowly (smoothed rider position / heading, offsets interpolated with
+    # smoothstep), so it never whips around a corner.  The camera only cuts to the OTHER hero (the two are 12-20 BU apart): both shots
+    # use the same reference framing and the cut frame is chosen where both riders head the same way -> the picture hardly changes.
+    def _heading(rp, f):
+        v = Vector((0, 0, 0))
+        for k in range(-36, 37, 6):
+            d = rp.dir(f + k)
+            v += Vector((d.x, d.y, 0))
+        return v.normalized() if v.length > 1e-6 else Vector((0, -1, 0))
 
-    def at_r(rp, f, up=0.07):
-        p = rp.pos(f)
-        return (p.x, p.y, ground.z(p.x, p.y, default=0.0) + up)
+    def _spos(rp, f):
+        v = Vector((0, 0, 0))
+        n = 0
+        for k in range(-9, 10, 3):
+            p = rp.pos(f + k)
+            v += Vector((p.x, p.y, 0))
+            n += 1
+        return v / n
 
-    modes = {
-        'chase': dict(back=(0.75, 0.85, 0.7), side=(0.2, 0.3, 0.1), up=(0.20, 0.22, 0.18), lens=30),
-        'front': dict(back=(-0.9, -0.8, -0.95), side=(0.1, 0.25, 0.0), up=(0.12, 0.14, 0.12), lens=28),
-        'side': dict(back=(1.6, 0.0, -1.6), side=(1.5, 1.6, 1.5), up=(0.28, 0.3, 0.28), lens=60),
-        'drone': dict(back=(0.4, 0.2, -0.2), side=(0.2, 0.1, 0.2), up=(1.7, 2.0, 1.8), lens=26),
-        'low': dict(back=(0.35, 0.4, 0.3), side=(0.35, 0.3, 0.4), up=(0.05, 0.06, 0.05), lens=24),
-        'wide': dict(back=(2.5, 2.8, 2.5), side=(1.8, 2.0, 1.6), up=(0.9, 1.0, 0.9), lens=26),
-    }
-    shot_id = [6]
+    def _lift(f, air):
+        for a in air:
+            if a['f0'] <= f <= a['f1']:
+                return a['h'] * math.sin(math.pi * (f - a['f0']) / float(max(1, a['f1'] - a['f0'])))
+        return 0.0
 
-    def descent_shot(f0, f1, who, mode, seed):
-        if f1 - f0 < 8:
-            print('[S05] skipped shot', f0, f1)
-            return
-        rp = rp_c if who == 'c' else rp_p
-        m = modes[mode]
-        fm = (f0 + f1) // 2
-        fr = (f0, fm, f1)
-        keys_c = [(f, relp(rp, f, m['back'][i], m['side'][i], m['up'][i])) for i, f in enumerate(fr)]
-        keys_t = [(f, at_r(rp, f)) for f in fr]
-        shot_id[0] += 1
-        add_shot(scene, col_cams, f"{shot_id[0]:02d}_{mode}_{who}", f0, keys_c, keys_t, lens=m['lens'], fstop=6, shake=0.003, seed=seed,
-                 name=f"S05_{shot_id[0]:02d}_{mode}_{who}", **K)
+    REF = (0.9, 0.5, 0.25, 30.0)                  # back, side, up, lens: the reference framing every cut to the other hero uses
+    FRONT = (-2.0, 0.25, 0.25, 30.0)
 
-    def static_shot(f0, f1, who, ahead, side, up, seed, lens=45):
-        rp = rp_c if who == 'c' else rp_p
-        fm = (f0 + f1) // 2
-        p = rp.pos(fm)
-        d = rp.dir(fm)
-        q = p + d * ahead + Vector((d.y, -d.x, 0)) * side
-        cp = (q.x, q.y, ground.z(q.x, q.y, default=0.0) + up)
-        shot_id[0] += 1
-        add_shot(scene, col_cams, f"{shot_id[0]:02d}_static_{who}", f0, [(f0, cp), (f1, cp)], [(f, at_r(rp, f)) for f in (f0, fm, f1)],
-                 lens=lens, fstop=5, shake=0.001, seed=seed, name=f"S05_{shot_id[0]:02d}_static_{who}", **K)
+    def _offs(wps, f):
+        if f <= wps[0][0]:
+            return wps[0][1:]
+        for a, b in zip(wps, wps[1:]):
+            if a[0] <= f <= b[0]:
+                u = (f - a[0]) / float(max(1, b[0] - a[0]))
+                e = u * u * (3 - 2 * u)
+                return tuple(a[i] + (b[i] - a[i]) * e for i in range(1, 5))
+        return wps[-1][1:]
 
-    descent_shot(1300, 1420, 'c', 'front', 61)
-    descent_shot(1421, 1560, 'p', 'chase', 62)
-    descent_shot(1561, 1760, 'c', 'side', 63)
-    descent_shot(1761, 1920, 'c', 'drone', 64)
-    static_shot(1921, 2070, 'c', 3.2, 1.2, 0.25, 65)
-    descent_shot(2071, 2210, 'p', 'low', 66)
-    descent_shot(2211, 2350, 'c', 'wide', 67)
-    descent_shot(2351, 2480, 'c', 'chase', 68)
-    descent_shot(2481, 2610, 'p', 'front', 69)
-    fa = [fl for nm, fl in ac if nm == 'A']
-    f_a1 = fa[0] if fa and 2700 < fa[0] < 3000 else 2760
-    descent_shot(2611, 2770, 'c', 'side', 70)
-    descent_shot(2771, 2930, 'p', 'chase', 71)
-    descent_shot(2931, 3070, 'c', 'side', 72)
-    descent_shot(3071, 3200, 'p', 'low', 73)
-    descent_shot(3201, 3250, 'p', 'chase', 74)
-    add_shot(scene, col_cams, "BigKickerWide", 3251, [(3251, relp(rp_p, 3251, 2.5, 1.6, 0.45)), (f_lip - 5, relp(rp_p, f_lip - 5, 3.0, 2.2, 0.55)), (f_lip + 12, relp(rp_p, f_lip + 12, 2.5, 2.4, 0.45))],
-             [(3251, at_r(rp_p, 3251)), (f_lip - 5, at_r(rp_p, f_lip + 40, 0.25)), (f_lip + 12, at_r(rp_p, f_lip + 40, 0.25))], lens=26, fstop=6, shake=0.002, seed=75, name="S05_BigKicker_Wide", **K)
-    pstar = rp_p.pos(f_lip + 40)
-    dstar = rp_p.dir(f_lip + 40)
-    sidev = Vector((dstar.y, -dstar.x, 0))
-    cam_bk = pstar + sidev * 1.6
-    cam_bk2 = pstar + sidev * 1.5 - dstar * 0.2
-    gps = ground.z(pstar.x, pstar.y)
-    add_shot(scene, col_cams, "BigKickerSide", f_lip + 13, [(f_lip + 13, (cam_bk.x, cam_bk.y, ground.z(cam_bk.x, cam_bk.y) + 0.12)), (f_land + 30, (cam_bk2.x, cam_bk2.y, ground.z(cam_bk2.x, cam_bk2.y) + 0.14))],
-             [(f_lip + 13, (pstar.x, pstar.y, gps + 0.22)), (f_lip + 42, (pstar.x, pstar.y, gps + 0.38)), (f_land + 30, (pstar.x + dstar.x * 2.0, pstar.y + dstar.y * 2.0, gps + 0.1))],
-             lens=40, fstop=5, shake=0.001, seed=76, name="S05_BigKicker_Side", **K)
-    f2 = f_land + 31
-    descent_shot(f2, f2 + 150, 'c', 'front', 77)
-    t = f2 + 151
-    fC = [fl for nm, fl in ac if nm == 'C'][0]
-    fD = [fl for nm, fl in ap if nm == 'D'][0]
-    seq = [('p', 'chase', 140), ('c', 'side', 170), ('p', 'drone', 160), ('c', 'low', 140), ('p', 'front', 150)]
-    for i, (who, mode, dur) in enumerate(seq):
-        if t + dur > fC - 40:
-            break
-        descent_shot(t, t + dur - 1, who, mode, 80 + i)
-        t += dur
-    if t < fC - 30:
-        descent_shot(t, fC - 31, 'c', 'chase', 86)
-    descent_shot(fC - 30, fC + 60, 'c', 'side', 87)
-    descent_shot(fC + 61, fD - 25, 'p', 'front', 88)
-    descent_shot(fD - 24, fD + 60, 'p', 'side', 89)
-    t = fD + 61
-    seq2 = [('c', 'drone', 150), ('p', 'low', 140), ('c', 'front', 150), ('p', 'wide', 150)]
-    for i, (who, mode, dur) in enumerate(seq2):
-        if t + dur > F_END - 100:
-            break
-        descent_shot(t, t + dur - 1, who, mode, 95 + i)
-        t += dur
-    print("[S05] descent cameras end at", t)
+    def follow_pt(rp, air, f, back, side, up, gt=None):
+        gt = gt or (ground_p if rp is rp_p else ground)             # the pigeon's own ground: no roof over the tunnel
+        P, D = _spos(rp, f), _heading(rp, f)
+        q = P - D * back + Vector((D.y, -D.x, 0)) * side
+        lf = _lift(f, air)
+        return (q.x, q.y, ground.z(q.x, q.y, default=0.0) + up + 0.5 * lf), (P.x + D.x * 0.12, P.y + D.y * 0.12, gt.z(P.x, P.y, default=0.0) + 0.07 + 0.8 * lf)
+
+    follow_n = [0]
+
+    def follow(who, f0, f1, wps, seed, shake=0.0015):
+        rp, air = (rp_c, cap_air) if who == 'c' else (rp_p, pig_air)
+        fr = list(range(int(f0), int(f1), 15)) + [int(f1)]
+        ck, tk = [], []
+        for f in fr:
+            b, s_, u_, _ = _offs(wps, f)
+            c_, t_ = follow_pt(rp, air, f, b, s_, u_)
+            ck.append((f, c_))
+            tk.append((f, t_))
+        lk = [(f, _offs(wps, f)[3]) for f in fr]
+        follow_n[0] += 1
+        shot(f"{10 + follow_n[0]:02d}_{who}", f0, ck, tk, lens=wps[0][4], fstop=6, shake=shake, seed=60 + follow_n[0], lens_keys=lk,
+             name=f"S05_{10 + follow_n[0]:02d}_follow_{who}")
+        return ck[-1][1], tk[-1][1]
+
+    def heading_gap(f):
+        return math.degrees(_heading(rp_c, f).angle(_heading(rp_p, f)))
+
+    _good, _st = [], None
+    for _f in range(1300, 5000, 4):                                      # where do the riders head the same way (< 15 deg)?  (printed for tuning the cuts)
+        _g = heading_gap(_f) < 15.0
+        if _g and _st is None:
+            _st = _f
+        if not _g and _st is not None:
+            _good.append((_st, _f))
+            _st = None
+    print("[S05] headings agree (<15 deg) in:", [(a_, b_) for a_, b_ in _good if b_ - a_ >= 24])
+
+    def pick_cut(nom, win=36):
+        best = min(range(nom - win, nom + win + 1, 2), key=lambda f: heading_gap(f) + 0.02 * abs(f - nom))
+        print(f"[S05] cut {nom}: chosen {best}, riders' headings differ {heading_gap(best):.0f} deg")
+        return best
+
+    R_ = REF
+    SIDE = (0.2, 1.4, 0.2, 36.0)
+    # cuts between the heroes: chosen where both ride the same way (their headings agree), always out of / into the same reference framing
+    cut_nom = [(1655, 36), (1990, 36), (2330, 36), (3345, 20), (4298, 22)]
+    fA, fB, fC, fD, fG = [pick_cut(n_, w_) for n_, w_ in cut_nom]
+    fH0 = pick_cut(2608, 6)
+    fB, fC = max(fB, fA + 200), max(fC, fB + 200)
+    follow('c', 1300, fA - 1, [(1300,) + R_, (1450, 1.3, 0.9, 0.6, 28.0), (fA - 1,) + R_], 61)
+    follow('p', fA, fB - 1, [(fA,) + R_, (1760,) + SIDE, (1880, 1.8, 1.1, 0.8, 28.0), (fB - 1,) + R_], 62)
+    follow('c', fB, fC - 1, [(fB,) + R_, (2100, 0.5, 0.9, 0.08, 26.0), (2230, 1.6, 1.5, 1.4, 26.0), (fC - 1,) + R_], 63)
+    # the pigeon's hop (2565) is seen from the side; the cut to the capybara happens inside the same side framing, before its spin (2614)
+    follow('p', fC, fH0 - 1, [(fC,) + R_, (2430, 1.0, 0.7, 0.15, 28.0), (2500,) + SIDE, (fH0 - 1,) + SIDE], 64)
+    follow('c', fH0, fD - 1, [(fH0,) + SIDE, (2680,) + SIDE, (2790, 1.4, 1.2, 0.9, 28.0), (2900, 1.0, 0.9, 0.3, 32.0), (2950,) + SIDE, (3040,) + SIDE,
+                               (3150, 1.6, 1.4, 1.2, 26.0), (3250, 0.8, 0.9, 0.15, 28.0), (fD - 1,) + R_], 65)       # spin 2614, flip 2974 from the side
+    follow('p', fD, 3650, [(fD,) + R_, (3440, 1.2, 0.8, 0.5, 28.0), (3540, 0.5, 1.1, 0.1, 26.0), (3650,) + R_], 74)
+    # the merge (~3740): the camera waits behind the junction and both riders flow into the frame together, heading away like in the shots around it
+    jz = ground.z(J[0], J[1], default=0.0)
+    Dj = _heading(rp_c, 3700)
+    mq = Vector((J[0], J[1], 0)) - Dj * 3.2
+    mz = max(jz + 0.9, ground.z(mq.x, mq.y, default=0.0) + 0.7)
+    mq2 = Vector((J[0], J[1], 0)) - Dj * 2.6
+    shot("Merge", 3651, [(3651, (mq.x, mq.y, mz)), (3780, (mq2.x, mq2.y, max(jz + 0.8, ground.z(mq2.x, mq2.y, default=0.0) + 0.6)))],
+         [(3651, (J[0] + Dj.x * 0.3, J[1] + Dj.y * 0.3, jz + 0.15)), (3720, (J[0], J[1], jz + 0.12)), (3780, (J[0] + Dj.x * 1.5, J[1] + Dj.y * 1.5, jz + 0.1))],
+         lens=30, fstop=5, shake=0.0015, seed=78, name="S05_Merge")
+    follow('p', 3781, fG - 1, [(3781,) + R_, (3900, 1.4, 1.0, 0.7, 28.0), (4100, 0.6, 1.2, 0.15, 26.0), (fG - 1,) + R_], 68)
+    follow('c', fG, 4520, [(fG,) + R_, (4400, 1.5, 1.4, 1.0, 26.0), (4520,) + R_], 69)
+    # the arch (slow motion): the camera leaves the chase of the capybara and glides round to the front of the arch (no cut): the pigeon spins in the
+    # tunnel while the capybara flips over its roof
+    za = ground_p.z(0.0, YS, default=0.0)                        # the floor of the tunnel (= the pad plane), not the roof
+    f_a0, f_a1 = 4521, 4770
+    c0, t0_ = follow_pt(rp_c, cap_air, f_a0, *REF[:3])
+    pc_ = lambda f: rp_c.pos(f)
+    pp_ = lambda f: rp_p.pos(f)
+    zf = za + 0.95
+    shot("Arch", f_a0,
+         [(f_a0, c0), (4570, (-5.4, YS - 4.4, za + 1.3)), (4620, (-3.2, YS - 4.0, za + 1.05)), (F_X, (-1.0, YS - 3.8, za + 1.0)), (f_a1, (0.9, YS - 3.6, za + 0.9))],
+         [(f_a0, t0_), (4570, (pc_(4570).x + 0.6, YS, za + 0.8)), (4620, (-1.0, YS, za + 0.85)), (F_X, (0.0, YS, za + 0.85)), (f_a1, (0.5, YS, za + 0.5))],
+         lens=30, fstop=6, shake=0.0008, seed=91, name="S05_Arch", lens_keys=[(f_a0, 30.0), (4620, 32.0), (F_X, 32.0), (f_a1, 32.0)])
+    # after the arch the camera stays AHEAD of the pigeon (it rides towards it) until the finish camera takes over
+    f_fin0 = G_P - 100
+    q0, _ = follow_pt(rp_p, pig_air, f_a1 + 1, FRONT[0] - 1.4, -0.25, 0.25)
+    up0 = zf - ground.z(q0[0], q0[1], default=0.0)
+    follow('p', f_a1 + 1, f_fin0 - 1, [(f_a1 + 1, -3.4, -0.25, up0, 32.0), (f_a1 + 110, FRONT[0], 0.25, 0.25, 30.0), (f_fin0 - 1,) + FRONT], 70, shake=0.0008)
+    fz = ground.z(FIN[0], FIN[1], default=0.0)
+    print("[S05] descent cameras: cuts", fA, fB, fC, fH0, fD, fG, "finish camera from", f_fin0)
+    # finish: a camera south-east of the gate looks north-west, the way the last shots looked; the pigeon, then the capybara ride through the gate
+    # and run out towards the village
     pm = (pc_end + pp_end) * 0.5
-    add_shot(scene, col_cams, "ArrivalWide", t, [(t, (pm.x, pm.y + 6.0, pm.z + 1.6)), (F_END + 60, (pm.x, pm.y + 3.0, pm.z + 0.7))],
-             [(t, (pm.x, pm.y, pm.z + 0.1)), (F_END + 60, (pm.x, pm.y, pm.z + 0.08))], lens=24, fstop=7, shake=0.002, seed=90, name="S05_Arrival", **K)
-    # the heroes stop 6.4 BU apart (the two lines end at the two village approaches), so each one gets its own close-up
-    # first and the wide shot then follows them as they walk towards each other.  The camera always stays above the snow.
+    fcx, fcy = FIN[0] + 3.5, FIN[1] - 3.4
+    fcz = gz(fcx, fcy, 0.34)
+    sm = lambda u: (lambda v: v * v * (3 - 2 * v))(min(1.0, max(0.0, u)))
+    f_keys = list(range(f_fin0, F_END, 20)) + [F_END]
+    ftg = []
+    for f in f_keys:
+        pp, pc = pp_(f), pc_(f)
+        t = Vector((pp.x, pp.y, 0.0)).lerp(Vector((pc.x, pc.y, 0.0)), sm((f - (G_P + 25)) / 90.0))
+        t = t.lerp(Vector((pm.x, pm.y, 0.0)), sm((f - (G_C + 40)) / float(max(1, F_END - G_C - 40))))
+        ftg.append((f, (t.x, t.y, gz(t.x, t.y, 0.14))))
+    shot("Finish", f_fin0, [(f_fin0, (fcx, fcy, fcz)), (F_END, (fcx + 0.2, fcy - 0.4, fcz + 0.04))], ftg,
+         lens=30, fstop=5, shake=0.0012, seed=96, name="S05_Finish")
+    rc_a = (pm.x + 3.3, pm.y + 1.9, max(pm.z + 0.9, gz(pm.x + 3.3, pm.y + 1.9, 0.6)))        # the camera stays north-east of the heroes (the way the walk to the village then looks): no swing round them
+    rc_b = (pm.x + 3.0, pm.y + 1.7, max(pm.z + 0.7, gz(pm.x + 3.0, pm.y + 1.7, 0.5)))
+    rc_c = (pm.x + 2.8, pm.y + 1.5, max(pm.z + 0.55, gz(pm.x + 2.8, pm.y + 1.5, 0.4)))
+    shot("ArrivalWide", F_END + 1, [(F_END + 1, (fcx + 0.2, fcy - 0.4, fcz + 0.04)), (F_END + 60, rc_a)],
+         [(F_END + 1, (pm.x, pm.y, pm.z + 0.2)), (F_END + 60, (pm.x, pm.y, pm.z + 0.12))], lens=28, fstop=7, shake=0.0012, seed=90, name="S05_Arrival")
     cz = lambda x, y, up: gz(x, y, up)
-    ca = (pc_end.x + 0.9, pc_end.y - 0.7)
-    add_shot(scene, col_cams, "ReunionCapy", F_END + 61, [(F_END + 61, (ca[0], ca[1], cz(ca[0], ca[1], 0.20))), (F_Gp - 1, (ca[0] - 0.1, ca[1] + 0.1, cz(ca[0], ca[1], 0.24)))],
-             [(F_END + 61, (pc_end.x, pc_end.y, pc_end.z + 0.09)), (F_Gp - 1, (pc_end.x, pc_end.y, pc_end.z + 0.09))], lens=34, fstop=4, shake=0.002, seed=91, name="S05_ReunionCapy", **K)
-    cb = (pp_end.x - 0.9, pp_end.y - 0.7)
-    add_shot(scene, col_cams, "ReunionPigeon", F_Gp, [(F_Gp, (cb[0], cb[1], cz(cb[0], cb[1], 0.18))), (F_PK + 40, (cb[0] + 0.1, cb[1] + 0.1, cz(cb[0], cb[1], 0.22)))],
-             [(F_Gp, (pp_end.x, pp_end.y, pp_end.z + 0.08)), (F_PK + 40, (pp_end.x, pp_end.y, pp_end.z + 0.08))], lens=34, fstop=4, shake=0.002, seed=92, name="S05_ReunionPigeon", **K)
+    # one calm two-shot of the reunion (no cut between the heroes): the camera rises a little and drifts closer
+    shot("Reunion", F_END + 61, [(F_END + 61, rc_a), (F_Gp, rc_b), (F_PK + 40, rc_c)],
+         [(F_END + 61, (pm.x, pm.y, pm.z + 0.12)), (F_Gp, (pm.x, pm.y, pm.z + 0.14)), (F_PK + 40, (pm.x, pm.y, pm.z + 0.14))], lens=32, fstop=5, shake=0.0012, seed=91, name="S05_Reunion")
     mid_at = lambda f: (lambda u: (pm.x + (VILLAGE[0] - pm.x) * u, pm.y + (VILLAGE[1] - pm.y) * u))(
         min(1.0, max(0.0, (f - F_W0) / float(F_W1 - F_W0))) ** 2 * (3 - 2 * min(1.0, max(0.0, (f - F_W0) / float(F_W1 - F_W0)))))
+
     def tgt(f, up=0.12):
         x, y = mid_at(f)
         return (x, y, gz(x, y, up))
     f_w = F_PK + 41
     f_mid = (f_w + F_W1) // 2
-    w0, w1, w2 = (0.3, -133.0), (-0.3, -137.4), (-1.0, -141.0)
-    add_shot(scene, col_cams, "ToVillage", f_w, [(f_w, (w0[0], w0[1], cz(w0[0], w0[1], 1.5))), (f_mid, (w1[0], w1[1], cz(w1[0], w1[1], 1.0))), (F_W1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55)))],
-             [(f_w, tgt(f_w)), (f_mid, tgt(f_mid)), (F_W1, tgt(F_W1))], lens=26, fstop=6, shake=0.002, seed=93, name="S05_ToVillage", **K)
-    add_shot(scene, col_cams, "DuskRise", F_W1 + 1, [(F_W1 + 1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55))), (F_W1 + 90, (-0.6, -139.5, cz(-0.6, -139.5, 2.0))), (last, (0.0, -134.0, cz(0.0, -134.0, 7.5)))],
-             [(F_W1 + 1, tgt(F_W1)), (F_W1 + 90, (0.0, -150.0, 1.4)), (last, (0.0, -160.0, 3.0))], lens=28, fstop=7, shake=0.002, seed=94, name="S05_DuskRise", **K)
-    # no tree or rock may stand on a rider's line (heroes and NPC) or on the camera paths: crown / rock size + a margin
+    w0, w1, w2 = (0.3, -133.0 - VSH), (-0.3, -137.4 - VSH), (-1.0, -141.0 - VSH)
+    shot("ToVillage", f_w, [(f_w, (w0[0], w0[1], cz(w0[0], w0[1], 1.5))), (f_mid, (w1[0], w1[1], cz(w1[0], w1[1], 1.0))), (F_W1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55)))],
+         [(f_w, tgt(f_w)), (f_mid, tgt(f_mid)), (F_W1, tgt(F_W1))], lens=26, fstop=6, shake=0.002, seed=93, name="S05_ToVillage")
+    shot("DuskRise", F_W1 + 1, [(F_W1 + 1, (w2[0], w2[1], cz(w2[0], w2[1], 0.55))), (F_W1 + 90, (-0.6, -139.5 - VSH, cz(-0.6, -139.5 - VSH, 2.0))), (last, (0.0, -134.0 - VSH, cz(0.0, -134.0 - VSH, 7.5)))],
+         [(F_W1 + 1, tgt(F_W1)), (F_W1 + 90, (0.0, -150.0 - VSH, 1.4)), (last, (0.0, -160.0 - VSH, 3.0))], lens=28, fstop=7, shake=0.002, seed=94, name="S05_DuskRise")
+    # ---- the ascent cameras must never fly through a cabin, a tower or the chalets (checked frame by frame, printed)
+    from core.compat import _fcurves_of as _fc
+    bad = []
+    for co in [o for o in col_cams.objects if o.type == 'CAMERA' and o.name.startswith("05_Cam_0")]:
+        fcs = {fc.array_index: fc for fc in _fc(co) if fc.data_path == "location"}
+        if len(fcs) < 3:
+            continue
+        fr0, fr1 = int(fcs[0].keyframe_points[0].co.x), int(fcs[0].keyframe_points[-1].co.x)
+        inside_ok = co.name.startswith(("05_Cam_01", "05_Cam_03"))
+        for f_ in range(fr0, min(fr1, 1000) + 1, 3):
+            c_ = Vector((fcs[0].evaluate(f_), fcs[1].evaluate(f_), fcs[2].evaluate(f_)))
+            for i_ in range(N_CAB):
+                if i_ == 0 and inside_ok:
+                    continue
+                pw, yw, _ = cab_frame(i_, f_)
+                d_ = c_ - Vector((pw.x, pw.y, pw.z - CAB_DROP))
+                cy_, sy_ = math.cos(-yw), math.sin(-yw)
+                lx_, ly_ = d_.x * cy_ - d_.y * sy_, d_.x * sy_ + d_.y * cy_
+                if abs(lx_) < 0.25 and abs(ly_) < 0.22 and -0.05 < d_.z < 0.47:
+                    bad.append((co.name, f_, f"cab{i_}"))
+            for k_ in range(1, N_TOWER + 1):
+                tp_ = lift_cable(k_ / (N_TOWER + 1.0))
+                if -0.55 < c_.x - tp_.x < 1.15 and abs(c_.y - tp_.y) < 0.15 and c_.z < tp_.z + 0.2:
+                    bad.append((co.name, f_, f"tower{k_}"))
+            for (bx, by, bw, bd) in ((-2.2, -3.4, 0.5, 0.75), (3.9, -1.8, 0.6, 1.0), (bot_ch.x, bot_ch.y, 0.6, 1.0)):
+                if abs(c_.x - bx) < bw and abs(c_.y - by) < bd and c_.z < ground.z(bx, by, default=0.0) + 0.9:
+                    bad.append((co.name, f_, "chalet"))
+    bad_o = [b_ for b_ in bad if not b_[0].startswith(("05_Cam_01", "05_Cam_03"))]       # shots 1 and 3 are inside / in front of the cabin by design
+    print("[S05] camera collisions (ascent, outside shots):", bad_o[:12], len(bad_o), "| inside shots:", len(bad) - len(bad_o))
+    # no tree or rock may stand on a rider's line (heroes and NPC), the pistes or the camera paths: crown / rock size + a margin
     from core.compat import _fcurves_of
     cam_xy = []
     for co in [o for o in col_cams.objects if o.type == 'CAMERA']:
@@ -935,10 +1726,11 @@ def build_scene_05(hero_lib):
         if 0 in fcs and 1 in fcs:
             fr0, fr1 = int(fcs[0].keyframe_points[0].co.x), int(fcs[0].keyframe_points[-1].co.x)
             cam_xy += [(fcs[0].evaluate(f_), fcs[1].evaluate(f_)) for f_ in range(fr0, fr1 + 1, 6)]
+    piste_xy = piste_band_pts(extra=0.45, step=0.5)               # every point of every groomed ribbon (+ its edge): nothing may stand on a piste
     props = [o for o in col_env.objects if o.name.startswith(("S5Pine_", "S5Rock_")) and "Master" not in o.name and "TPL" not in o.name]
-    gone = clear_props_near(props, ride_xy + cam_xy + [(0.0, -144.9), (-0.45, -144.9), (0.45, -144.9)],
-                            lambda o: (0.16 + 0.38 * o.scale[0]) if o.name.startswith("S5Pine_") else (0.20 + 1.05 * o.scale[0]))
-    print(f"[S05] trees / rocks cleared off the riders' lines and camera paths: {gone}")
+    gone = clear_props_near(props, ride_xy + cam_xy + piste_xy + [(0.0, -144.9 - VSH), (-0.45, -144.9 - VSH), (0.45, -144.9 - VSH)],
+                            lambda o: (0.30 + 0.38 * o.scale[0]) if o.name.startswith("S5Pine_") else (0.30 + 1.05 * o.scale[0]))
+    print(f"[S05] trees / rocks cleared off the riders' lines, pistes and camera paths: {gone}")
     # the pines along the gondola line (S5Asc_Pine_*) are not hidden but slid to the RIGHT (as seen by the camera at the moment
     # the rider passes) until they are clear of the riders' lines and camera paths (e.g. the pigeon at frame ~1495)
     asc = [o for o in col_env.objects if o.name.startswith("S5Asc_Pine_") and "Master" not in o.name and o.scale[0] > 0.01]
@@ -953,9 +1745,9 @@ def build_scene_05(hero_lib):
         rv = cam_o.matrix_world.to_quaternion() @ Vector((1.0, 0.0, 0.0))
         v2 = Vector((rv.x, rv.y))
         return v2.normalized() if v2.length > 1e-4 else Vector((1.0, 0.0))
-    moved, hid = push_props_aside(asc, ride_xy + cam_xy, lambda o: 0.16 + 0.38 * o.scale[0], right_of_camera, ground)
+    moved, hid = push_props_aside(asc, ride_xy + cam_xy + piste_xy, lambda o: 0.30 + 0.38 * o.scale[0], right_of_camera, ground)
     scene.frame_set(scene.frame_start)
-    print(f"[S05] ascent pines moved to the right of the riders' lines: {moved}; hidden: {hid}")
+    print(f"[S05] ascent pines moved to the right of the riders' lines: {len(moved)}; hidden: {len(hid)}")
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
     return scene

@@ -54,13 +54,13 @@ def get_mat_tree(mat):
     return nt
 
 
-def set_active_scene(scene):
+def set_active_scene(scene, update=True):
     try:
         if bpy.context.window is not None:
             bpy.context.window.scene = scene
     except Exception:
         pass
-    if bpy.context.view_layer is not None:
+    if update and bpy.context.view_layer is not None:
         bpy.context.view_layer.update()
 
 
@@ -229,11 +229,15 @@ def configure_scene_base(scene, fps=24, frame_start=1, frame_end=None, motion_bl
     ev = scene.eevee
     set_attr(ev, "taa_render_samples", 64)
     set_attr(ev, "taa_samples", 16)
-    set_attr(ev, "use_raytracing", True)
+    # Ray tracing off: its screen-space reflections / refraction / GI gave speckled glass, light leaks and blotchy
+    # highlights.  Light probes + the soft shadows below look clean and render much faster.
+    set_attr(ev, "use_raytracing", False)
     set_attr(ev, "use_shadows", True)
     set_attr(ev, "use_volumetric_shadows", True)
-    set_attr(ev, "volumetric_samples", 64)
-    set_attr(ev, "volumetric_tile_size", '2')
+    # volumes (steam, chimney smoke) were ~90 % of the frame time at tile size 2 / 64 samples (50 s -> 3.4 s per
+    # 1080p frame at tile 4 / 32 samples, same look - they are soft clouds)
+    set_attr(ev, "volumetric_samples", 32)
+    set_attr(ev, "volumetric_tile_size", '4')
     set_attr(ev, "volumetric_start", 0.01)
     set_attr(ev, "volumetric_end", 6.0)
     set_attr(ev, "shadow_ray_count", 2)

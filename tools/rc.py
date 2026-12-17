@@ -18,8 +18,12 @@ for spec in rest:
     except Exception:
         pass
     for fr in frames.split(","):
-        sc.frame_set(int(fr))
+        # animation render of ONE frame: in background mode Scene.frame_set() does not evaluate a scene that is not the
+        # context scene (camera markers / animation would stay at frame 1), the animation renderer always does
+        sc.frame_start = sc.frame_end = sc.frame_current = int(fr)
         sc.render.image_settings.file_format = 'PNG'
-        sc.render.filepath = os.path.join(out, f"{sc.name[:2]}_{int(fr):05d}.png")
-        bpy.ops.render.render(write_still=True, scene=sc.name)
-        print("RENDERED", sc.render.filepath)
+        sc.render.use_file_extension = True
+        sc.render.use_overwrite = True
+        sc.render.filepath = os.path.join(out, f"{sc.name[:2]}_#####")
+        bpy.ops.render.render(animation=True, scene=sc.name)
+        print("RENDERED", sc.render.filepath, fr)

@@ -585,13 +585,22 @@ def _strip_collection(scene):
     return se.strips if hasattr(se, "strips") else se.sequences
 
 
-def add_preview_audio():
+def add_preview_audio(only=None):
     """Copy the sound strips of the master into the sequencer of every scene 01..06 (shifted to the scene's own
     timeline), so the sound is also heard when a single scene is played in Blender.  Sound-only sequencers do not
     replace the 3D render of a scene."""
     from core.compat import remove_fcurves
+    if not _SPECS:                                         # fresh process: take the specs stored by build_soundtrack
+        import json as _json
+        m = bpy.data.scenes.get("00_Master_Film")
+        try:
+            _SPECS.extend(_json.loads(m.get("wf_specs", "[]")))
+        except Exception:
+            pass
     n_total = 0
     for sname in timing.SCENES_ORDER:
+        if only is not None and sname not in only:
+            continue
         sc = bpy.data.scenes.get(sname)
         if sc is None:
             continue
@@ -654,9 +663,38 @@ def build_soundtrack(master_scene):
             amb_items.append((sc, p, st, en, vol))
     out = os.path.join(_root(), "sounds", "generated", "winter_film_mix.wav")
     skip = set(custom_sfx) | set(real)
-    peak = synthesize_mix(total_s, out, skip_kinds=skip, with_music=(custom_music is None and not music_items),
-                          with_ambience=not amb_items, wind_scale=0.5 if amb_items else 1.0)
-    print(f"[audio] synthesized {total_s:.0f}s mix (rest), peak {peak:.3f}; real sfx kinds: {sorted(real)}")
+    kw = dict(skip_kinds=skip, with_music=(custom_music is None and not music_items),
+              with_ambience=not amb_items, wind_scale=0.5 if amb_items else 1.0)
+    # cache: the synthesized mix depends only on the events, these options and this file's code
+    import hashlib
+    import json
+    try:
+        with open(__file__, "rb") as f:
+            code_h = hashlib.md5(f.read().replace(b"\r\n", b"\n")).hexdigest()
+    except OSError:
+        code_h = ""
+    key = hashlib.md5(json.dumps([total_s, sorted(skip), kw["with_music"], kw["with_ambience"], kw["wind_scale"],
+                                  [(e["kind"], e["frame"], e.get("dur")) for e in timing.EVENTS], code_h],
+                                 default=str).encode()).hexdigest()
+    key_file = out + ".key"
+    peak = None
+    try:
+        if os.path.exists(out):
+            with open(key_file, encoding="utf-8") as f:
+                k, pk = f.read().split()
+            if k == key:
+                peak = float(pk)
+                print("[audio] mix unchanged - synthesis skipped (cache)")
+    except (OSError, ValueError):
+        pass
+    if peak is None:
+        peak = synthesize_mix(total_s, out, **kw)
+        try:
+            with open(key_file, "w", encoding="utf-8") as f:
+                f.write(f"{key} {peak}")
+        except OSError:
+            pass
+    print(f"[audio] mix {total_s:.0f}s (rest), peak {peak:.3f}; real sfx kinds: {sorted(real)}")
 
     if not master_scene.sequence_editor:
         master_scene.sequence_editor_create()
@@ -738,4 +776,6 @@ def build_soundtrack(master_scene):
         ch = 40 + (ch - 40 + 2) % 16
         nreal += 1
     print(f"[audio] real sfx strips: {nreal}")
+    import json as _json
+    master_scene["wf_specs"] = _json.dumps(_SPECS)       # lets update_scenes redo only the scene previews
     return out

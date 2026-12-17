@@ -3,27 +3,18 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Blender scene files & backups
+# Blender scene files & backups (film.blend is rebuilt by build_all.py / update_scenes.py)
 *.blend
 *.blend[0-9]*
 *.blend@
 
-# Legacy backups & temporary root artifacts
-_orig/
-_v1_backup/
-r61
-
 # Renders, exports & final deliverables
-renders/
 render/
+renders/
 ready/
 out/
 
-# Editor project files & autosaves
-Auto-Save/
-*.fcproj
-
-# Media outputs
+# Media outputs (everything except the baked env map the water material needs)
 *.png
 *.jpg
 *.jpeg
@@ -32,6 +23,7 @@ Auto-Save/
 *.mkv
 *.mov
 *.avi
+!assets/baked/*.png
 
 # Heavy audio assets (reproducible via tools/build_sound_library.py and build_all.py)
 sounds/music/
@@ -45,11 +37,21 @@ sounds/*.ogg
 sounds/*.flac
 sounds/custom/*
 !sounds/custom/README.txt
+*.npy
 *.part
 
-# OS / IDE
+# Logs & scratch output
+*.log
+
+# Editor / tool project files, autosaves
+Auto-Save/
+*.fcproj
+.github/modernize/
+.claude/
+.vscode/
+.idea/
+
+# OS
 .DS_Store
 Thumbs.db
 desktop.ini
-.vscode/
-.idea/

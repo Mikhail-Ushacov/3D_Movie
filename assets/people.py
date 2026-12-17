@@ -191,6 +191,59 @@ def animate_person_walk(person, ground, pts, f0, f1, step=2, speed_pts=None, bob
     return L
 
 
+def animate_person_patrol(person, ground, patrol, f0, f1, step=2, bob=0.0045, seed=0):
+    """Endless walk plan (assets.crowd_plan.Patrol): walk A -> B, stand and look at the shop, turn, walk back ...
+    The person exists and is visible for the whole film (no scale pop, no hiding).  Keys every `step` frames while
+    something changes, sparse (every 24 frames, idle sway) while standing still."""
+    set_key_interp('BEZIER')
+    root = person["root"]
+    frames = list(range(int(f0), int(f1) + 1, step))
+    if frames[-1] != int(f1):
+        frames.append(int(f1))
+    S = [patrol.state(f) for f in frames]
+    sig = [(round(s[0], 4), round(s[1], 4), round(s[2], 3), round(s[4], 3)) for s in S]
+    from core.compat import unwrap_yaw
+    prev = None
+    last_key = -10 ** 6
+    for i, f in enumerate(frames):
+        same_prev = i > 0 and sig[i] == sig[i - 1]
+        same_next = i < len(frames) - 1 and sig[i] == sig[i + 1]
+        edge = i == 0 or i == len(frames) - 1 or not (same_prev and same_next)
+        if not edge and f - last_key < 24:
+            continue
+        last_key = f
+        x, y, yaw, s, env = S[i]
+        yaw = unwrap_yaw(prev, yaw)
+        prev = yaw
+        ph = s / 0.055 * math.pi
+        z = ground.z(x, y, default=0.0)
+        if env > 0.0:
+            kf_obj(root, f, loc=(x, y, z + abs(math.sin(ph)) * bob * env), rot=(0.0, 0.0, yaw))
+            sw = 0.55 * math.sin(ph) * env
+            kf_obj(person["arm_L"], f, rot=(sw, 0.0, 0.08))
+            kf_obj(person["arm_R"], f, rot=(-sw, 0.0, -0.08))
+            kf_obj(person["body"], f, rot=(0.0, 0.04 * math.sin(ph) * env, 0.0))
+        else:                                                    # standing: little idle sway
+            sec = f / 24.0
+            kf_obj(root, f, loc=(x, y, z), rot=(0.0, 0.0, yaw))
+            kf_obj(person["arm_L"], f, rot=(0.05 * math.sin(sec * 0.9 + seed), 0.0, 0.08))
+            kf_obj(person["arm_R"], f, rot=(0.05 * math.sin(sec * 0.8 + seed + 1.0), 0.0, -0.08))
+            kf_obj(person["body"], f, rot=(0.0, 0.012 * math.sin(sec * 0.7 + seed), 0.0))
+
+
+def animate_person_standing(person, f0, f1, yaw, seed=0, chat=True, step=24):
+    """A person who stays where they stand: gestures (chatting) or shifts weight (looking at a window)."""
+    set_key_interp('BEZIER')
+    root = person["root"]
+    root.rotation_euler = (0.0, 0.0, yaw)
+    amp = 0.30 if chat else 0.07
+    for f in range(int(f0), int(f1) + 1, step):
+        sec = f / 24.0
+        kf_obj(person["arm_L"], f, rot=(-0.25 * amp / 0.3 * math.sin(sec * 1.1 + seed), 0.0, 0.1 + 0.08 * amp / 0.3 * math.sin(sec * 0.7 + seed)))
+        kf_obj(person["arm_R"], f, rot=(0.10 - amp * 0.4 * math.sin(sec * 1.3 + seed + 2.0), 0.0, -0.1))
+        kf_obj(person["body"], f, rot=(0.0, 0.02 * math.sin(sec * 0.6 + seed), (0.07 if chat else 0.02) * math.sin(sec * 0.5 + seed)))
+
+
 def person_set_hidden(person, f_show, f_hide=None):
     """Scale-pop show/hide of the whole person (root)."""
     from assets.props_extra import hide_scale

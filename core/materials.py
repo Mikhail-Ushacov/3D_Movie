@@ -207,26 +207,42 @@ def get_emissive_material(name, srgb, strength=6.0):
 
 
 def get_glass_material(name="Mat_Glass_Clear", tint_srgb=(0.82, 0.90, 0.96), rough=0.08, trans=0.85, alpha=0.38):
+    """Shader "glass": a tinted, slightly glossy, alpha-BLENDED surface.  No Transmission / refraction / dithered alpha -
+    those gave grainy, speckled windows (ray-tracing noise) on cars and the taxi.  `trans` is kept for the old signature.
+    The settings are (re)applied on every call, so a material that already exists in the .blend is converted too."""
     def _build():
         mat = bpy.data.materials.new(name)
         nt = get_mat_tree(mat)
         nodes, links = nt.nodes, nt.links
         nodes.clear()
-
         out = nodes.new('ShaderNodeOutputMaterial')
         bsdf = nodes.new('ShaderNodeBsdfPrincipled')
-        set_bsdf(bsdf, 'Base Color', srgb_to_linear(tint_srgb))
-        set_bsdf(bsdf, 'Roughness', rough)
-        set_bsdf(bsdf, 'IOR', 1.48)
-        set_bsdf(bsdf, 'Transmission Weight', trans)
-        set_bsdf(bsdf, 'Alpha', alpha)
         links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
         return mat
-    return _cached(name, _build)
+    mat = _cached(name, _build)
+    bsdf = next((n for n in get_mat_tree(mat).nodes if n.bl_idname == 'ShaderNodeBsdfPrincipled'), None)
+    if bsdf is not None:
+        set_bsdf(bsdf, 'Base Color', srgb_to_linear(tint_srgb))
+        set_bsdf(bsdf, 'Roughness', max(0.12, rough))
+        set_bsdf(bsdf, 'Transmission Weight', 0.0)
+        set_bsdf(bsdf, 'Alpha', min(0.9, alpha * 0.8))
+    for attr, val in (("surface_render_method", 'BLENDED'), ("blend_method", 'BLEND'), ("use_transparency_overlap", False),
+                      ("show_transparent_back", False)):
+        try:
+            setattr(mat, attr, val)
+        except Exception:
+            pass
+    return mat
 
 
-def get_water_pool_material(name="Mat_Hot_Spring_Water"):
+def get_water_pool_material(name="Mat_Onsen_Water_v4", center=(2.03, -0.5, 0.05), proxy_r=2.2):
+    """Onsen water.  Cheap but convincing mirror: the reflected view ray looks up a baked panorama of the courtyard
+    (assets/baked/onsen_water_env.png, made by tools/bake_water_env.py) with a sphere-proxy parallax correction, so the
+    houses, lanterns, trees and sky are really mirrored in the water for ONE texture read per pixel (no ray tracing, no
+    planar-probe pass).  The normal is two layers of drifting noise ripples (animated Mapping nodes) which also bend
+    the reflection.  A Fresnel-boosted mix gives the glassy look at grazing angles."""
     def _build():
+        import os
         mat = bpy.data.materials.new(name)
         nt = get_mat_tree(mat)
         nodes, links = nt.nodes, nt.links
@@ -235,23 +251,166 @@ def get_water_pool_material(name="Mat_Hot_Spring_Water"):
         out = nodes.new('ShaderNodeOutputMaterial')
         bsdf = nodes.new('ShaderNodeBsdfPrincipled')
         tc = nodes.new('ShaderNodeTexCoord')
-        noise = nodes.new('ShaderNodeTexNoise')
+        maps = [nodes.new('ShaderNodeMapping') for _ in range(2)]
+        noises = [nodes.new('ShaderNodeTexNoise') for _ in range(2)]
+        add = nodes.new('ShaderNodeMath')
         bump = nodes.new('ShaderNodeBump')
+        geo = nodes.new('ShaderNodeNewGeometry')
+        lw = nodes.new('ShaderNodeLayerWeight')
+        fmath = nodes.new('ShaderNodeMath')
+        mix = nodes.new('ShaderNodeMixShader')
+        em = nodes.new('ShaderNodeEmission')
 
-        noise.inputs['Scale'].default_value = 38.0
-        noise.inputs['Detail'].default_value = 3.0
-        bump.inputs['Strength'].default_value = 0.08
-        bump.inputs['Distance'].default_value = 0.002
+        for nz, sc, det in zip(noises, (46.0, 110.0), (2.0, 1.0)):
+            nz.inputs['Scale'].default_value = sc
+            nz.inputs['Detail'].default_value = det
+            nz.inputs['Roughness'].default_value = 0.45
+        add.operation = 'ADD'
+        bump.inputs['Strength'].default_value = 0.30
+        bump.inputs['Distance'].default_value = 0.0016
 
-        set_bsdf(bsdf, 'Base Color', srgb_to_linear((0.18, 0.56, 0.62)))
-        set_bsdf(bsdf, 'Roughness', 0.06)
+        set_bsdf(bsdf, 'Base Color', srgb_to_linear((0.07, 0.42, 0.50)))
+        set_bsdf(bsdf, 'Roughness', 0.03)
         set_bsdf(bsdf, 'IOR', 1.333)
-        set_bsdf(bsdf, 'Transmission Weight', 0.72)
+        set_bsdf(bsdf, 'Specular IOR Level', 0.35)
+        set_bsdf(bsdf, 'Emission Color', srgb_to_linear((0.10, 0.50, 0.58)))
+        set_bsdf(bsdf, 'Emission Strength', 0.16)
 
-        links.new(tc.outputs['Object'], noise.inputs['Vector'])
-        links.new(noise.outputs['Fac'], bump.inputs['Height'])
+        for mp, nz in zip(maps, noises):
+            links.new(tc.outputs['Object'], mp.inputs['Vector'])
+            links.new(mp.outputs['Vector'], nz.inputs['Vector'])
+        links.new(noises[0].outputs['Fac'], add.inputs[0])
+        links.new(noises[1].outputs['Fac'], add.inputs[1])
+        links.new(add.outputs['Value'], bump.inputs['Height'])
         links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-        links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+
+        # ---- reflection vector with a sphere proxy (parallax-corrected lookup of the baked panorama) ----
+        def vm(op, a=None, b=None, scale=None):
+            n = nodes.new('ShaderNodeVectorMath')
+            n.operation = op
+            if scale is not None:
+                n.inputs['Scale'].default_value = scale
+            for k, v in enumerate((a, b)):
+                if v is None:
+                    continue
+                if isinstance(v, tuple):
+                    n.inputs[k].default_value = v
+                else:
+                    links.new(v, n.inputs[k])
+            return n
+
+        def sm(op, a=None, b=None):
+            n = nodes.new('ShaderNodeMath')
+            n.operation = op
+            for k, v in enumerate((a, b)):
+                if v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    n.inputs[k].default_value = float(v)
+                else:
+                    links.new(v, n.inputs[k])
+            return n
+        minus_i = vm('SCALE', geo.outputs['Incoming'], scale=-1.0)
+        refl = vm('REFLECT', minus_i.outputs['Vector'], bump.outputs['Normal'])
+        oc = vm('SUBTRACT', geo.outputs['Position'], tuple(center))
+        b_ = vm('DOT_PRODUCT', oc.outputs['Vector'], refl.outputs['Vector'])
+        c_ = sm('SUBTRACT', vm('DOT_PRODUCT', oc.outputs['Vector'], oc.outputs['Vector']).outputs['Value'], proxy_r * proxy_r)
+        disc = sm('SUBTRACT', sm('MULTIPLY', b_.outputs['Value'], b_.outputs['Value']).outputs['Value'], c_.outputs['Value'])
+        disc_c = sm('MAXIMUM', disc.outputs['Value'], 0.0)
+        tt = sm('ADD', sm('MULTIPLY', b_.outputs['Value'], -1.0).outputs['Value'], sm('SQRT', disc_c.outputs['Value']).outputs['Value'])
+        step = vm('SCALE', refl.outputs['Vector'])
+        links.new(tt.outputs['Value'], step.inputs['Scale'])
+        dirv = vm('ADD', oc.outputs['Vector'], step.outputs['Vector'])
+
+        path = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'assets', 'baked', 'onsen_water_env.png'))
+        if os.path.exists(path):
+            env = nodes.new('ShaderNodeTexEnvironment')
+            env.image = bpy.data.images.load(path, check_existing=True)
+            try:
+                env.image.pack()
+            except Exception:
+                pass
+            env.interpolation = 'Linear'
+            links.new(dirv.outputs['Vector'], env.inputs['Vector'])
+            links.new(env.outputs['Color'], em.inputs['Color'])
+        else:
+            em.inputs['Color'].default_value = (0.75, 0.86, 0.95, 1.0)
+        em.inputs['Strength'].default_value = 0.9
+
+        # Fresnel-boosted reflectance: 0.06 + 1.8 * Fresnel(1.33), clamped
+        lw.inputs['Blend'].default_value = 0.5
+        fres = nodes.new('ShaderNodeFresnel')
+        fres.inputs['IOR'].default_value = 1.333
+        links.new(bump.outputs['Normal'], fres.inputs['Normal'])
+        boost = sm('MULTIPLY', fres.outputs['Fac'], 3.0)
+        fm = sm('ADD', boost.outputs['Value'], 0.06)
+        fm.use_clamp = True
+        links.new(fm.outputs['Value'], mix.inputs['Fac'])
+        links.new(bsdf.outputs['BSDF'], mix.inputs[1])
+        links.new(em.outputs['Emission'], mix.inputs[2])
+        links.new(mix.outputs['Shader'], out.inputs['Surface'])
+
+        # two ripple layers drift in different directions (gentle wind on the water)
+        from . import timing
+        total = timing.total()
+        dur = (total - 1) / 24.0
+        for mp, vec in zip(maps, ((0.012, 0.008, 0.0), (-0.009, 0.011, 0.0))):
+            sock = mp.inputs['Location']
+            sock.default_value = (0.0, 0.0, 0.0)
+            sock.keyframe_insert(data_path="default_value", frame=1)
+            sock.default_value = (vec[0] * dur, vec[1] * dur, 0.0)
+            sock.keyframe_insert(data_path="default_value", frame=total)
+        return mat
+    return _cached(name, _build)
+
+
+def get_water_wave_material(name="Mat_Water_Wave_v2"):
+    """Material of the wave-crest meshes lying on the pool: invisible where the surface is flat, a faint glossy
+    sheen only on the sloped flanks of the crest (so it reads as a real bump in the water, not as a white overlay).
+    Visibility fades with the object colour alpha (decay of the wave)."""
+    def _build():
+        mat = bpy.data.materials.new(name)
+        nt = get_mat_tree(mat)
+        nodes, links = nt.nodes, nt.links
+        nodes.clear()
+        out = nodes.new('ShaderNodeOutputMaterial')
+        glossy = nodes.new('ShaderNodeBsdfGlossy')
+        trans = nodes.new('ShaderNodeBsdfTransparent')
+        mix = nodes.new('ShaderNodeMixShader')
+        geo = nodes.new('ShaderNodeNewGeometry')
+        sep = nodes.new('ShaderNodeSeparateXYZ')
+        gain = nodes.new('ShaderNodeMath')
+        oi = nodes.new('ShaderNodeObjectInfo')
+        mul = nodes.new('ShaderNodeMath')
+        glossy.inputs['Color'].default_value = (0.45, 0.72, 0.80, 1.0)      # teal-tinted, never white
+        glossy.inputs['Roughness'].default_value = 0.10
+        # slope = |N.xy| (0 on the flat water, grows on the flanks of a crest)
+        sq = []
+        for ax in ('X', 'Y'):
+            m = nodes.new('ShaderNodeMath')
+            m.operation = 'MULTIPLY'
+            links.new(sep.outputs[ax], m.inputs[0])
+            links.new(sep.outputs[ax], m.inputs[1])
+            sq.append(m)
+        ssum = nodes.new('ShaderNodeMath')
+        ssum.operation = 'ADD'
+        links.new(sq[0].outputs['Value'], ssum.inputs[0])
+        links.new(sq[1].outputs['Value'], ssum.inputs[1])
+        slope = nodes.new('ShaderNodeMath')
+        slope.operation = 'SQRT'
+        links.new(ssum.outputs['Value'], slope.inputs[0])
+        gain.operation = 'MULTIPLY'
+        gain.inputs[1].default_value = 5.0
+        mul.operation = 'MULTIPLY'
+        mul.use_clamp = True
+        links.new(geo.outputs['Normal'], sep.inputs['Vector'])
+        links.new(slope.outputs['Value'], gain.inputs[0])
+        links.new(gain.outputs['Value'], mul.inputs[0])
+        links.new(oi.outputs['Alpha'], mul.inputs[1])
+        links.new(mul.outputs['Value'], mix.inputs['Fac'])
+        links.new(trans.outputs['BSDF'], mix.inputs[1])
+        links.new(glossy.outputs['BSDF'], mix.inputs[2])
+        links.new(mix.outputs['Shader'], out.inputs['Surface'])
         return mat
     return _cached(name, _build)
 
@@ -281,7 +440,7 @@ def get_image_material(name, image, rough=0.55, emit_strength=0.0):
     return _cached(name, _build)
 
 
-def create_animated_steam_material(name="Mat_Steam_Volume", density=2.8):
+def create_animated_steam_material(name="Mat_Steam_Volume", density=2.8, profile='fade_down', smoke=False):
     """Creates a per-instance steam volume material with animated Mapping Z offset."""
     mat = bpy.data.materials.new(name)
     nt = get_mat_tree(mat)
@@ -317,14 +476,60 @@ def create_animated_steam_material(name="Mat_Steam_Volume", density=2.8):
 
     set_bsdf(vol, 'Color', srgb_to_linear((0.95, 0.97, 1.0)))
     set_bsdf(vol, 'Anisotropy', 0.25)
+    if smoke:
+        # chimney smoke: grey (absorbs light), so it reads against the bright snow / sky instead of vanishing like steam
+        set_bsdf(vol, 'Color', srgb_to_linear((0.62, 0.63, 0.67)))
+        set_bsdf(vol, 'Absorption Color', srgb_to_linear((0.30, 0.31, 0.34)))
 
     links.new(tc.outputs['Generated'], sep.inputs['Vector'])
-    links.new(sep.outputs['Z'], math_fade.inputs['Value'])
+    if profile in ('cold_lid', 'plume'):
+        # hot-spring steam: nearly invisible near the water (clear view of the bathers), thickening with height (cold
+        # air above), soft top; the sides fade radially so the cloud stays within the pool outline
+        def mr(val, lo, hi, o0, o1):
+            n = nodes.new('ShaderNodeMapRange')
+            n.interpolation_type = 'SMOOTHSTEP'
+            n.clamp = True
+            n.inputs['From Min'].default_value, n.inputs['From Max'].default_value = lo, hi
+            n.inputs['To Min'].default_value, n.inputs['To Max'].default_value = o0, o1
+            links.new(val, n.inputs['Value'])
+            return n
+
+        def mth(op, a_, b_=None):
+            n = nodes.new('ShaderNodeMath')
+            n.operation = op
+            for k, v in enumerate((a_, b_)):
+                if v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    n.inputs[k].default_value = float(v)
+                else:
+                    links.new(v, n.inputs[k])
+            return n
+        if profile == 'plume':
+            # chimney smoke: starts right at the chimney mouth, dissolves toward the top, soft round sides
+            up = mr(sep.outputs['Z'], 0.0, 0.10, 0.0, 1.0)
+            top = mr(sep.outputs['Z'], 0.30, 1.0, 1.0, 0.0)
+            r_lo = 0.10
+        else:
+            up = mr(sep.outputs['Z'], 0.18, 0.80, 0.0, 1.0)
+            top = mr(sep.outputs['Z'], 0.82, 1.0, 1.0, 0.0)
+            r_lo = 0.45
+        dx = mth('SUBTRACT', sep.outputs['X'], 0.5)
+        dy = mth('SUBTRACT', sep.outputs['Y'], 0.5)
+        r2 = mth('ADD', mth('MULTIPLY', dx.outputs['Value'], dx.outputs['Value']).outputs['Value'],
+                 mth('MULTIPLY', dy.outputs['Value'], dy.outputs['Value']).outputs['Value'])
+        rad = mr(mth('MULTIPLY', mth('SQRT', r2.outputs['Value']).outputs['Value'], 2.0).outputs['Value'], r_lo, 1.0, 1.0, 0.0)
+        prof = mth('MULTIPLY', mth('MULTIPLY', up.outputs['Result'], top.outputs['Result']).outputs['Value'], rad.outputs['Result'])
+        math_fade = prof
+        fade_out = prof.outputs['Value']
+    else:
+        links.new(sep.outputs['Z'], math_fade.inputs['Value'])
+        fade_out = math_fade.outputs['Result']
     links.new(tc.outputs['Generated'], map_n.inputs['Vector'])
     links.new(map_n.outputs['Vector'], noise.inputs['Vector'])
     links.new(noise.outputs['Fac'], ramp.inputs['Fac'])
     links.new(ramp.outputs['Color'], math_mul.inputs[0])
-    links.new(math_fade.outputs['Result'], math_mul.inputs[1])
+    links.new(fade_out, math_mul.inputs[1])
     links.new(math_mul.outputs['Value'], math_mul2.inputs[0])
     links.new(math_mul2.outputs['Value'], vol.inputs['Density'])
     links.new(vol.outputs['Volume'], out.inputs['Volume'])

@@ -207,6 +207,8 @@ def create_steam_volume_box(
     frame_end=960,
     density=2.5,
     rise_speed=0.28,
+    profile='fade_down',
+    smoke=False,
 ):
     """Volumetric rising steam box using an animated Mapping node (spans the whole scene)."""
     bm = bmesh.new()
@@ -220,7 +222,7 @@ def create_steam_volume_box(
     obj.location = location
     obj.display_type = 'WIRE'
 
-    mat, map_node = create_animated_steam_material(name=f"Mat_{name}", density=density)
+    mat, map_node = create_animated_steam_material(name=f"Mat_{name}", density=density, profile=profile, smoke=smoke)
     obj.data.materials.append(mat)
 
     set_key_interp('LINEAR')

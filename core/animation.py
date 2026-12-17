@@ -37,14 +37,14 @@ def _trapezoid(t, a=0.16):
     return vmax * (t - a / 2), 1.0
 
 
-def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, step=2):
+def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, step=2, start_yaw=None):
     set_key_interp('BEZIER')
     path = WalkPath(waypoints)
     dur = max(1, f_end - f_start)
     frames = list(range(int(f_start), int(f_end) + 1, step))
     if frames[-1] != int(f_end):
         frames.append(int(f_end))
-    last_yaw = None
+    last_yaw = start_yaw           # (given: the first steps turn from the previous heading instead of snapping)
     last = None
     for f in frames:
         t = (f - f_start) / dur
@@ -73,7 +73,7 @@ def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_f
 
 
 def animate_pigeon_walk(rig, f_start, f_end, waypoints, step_freq=1.8, stride_scale=1.0,
-                        step_frames=2, ground=None, ground_off=0.0, stride_len=0.045):
+                        step_frames=2, ground=None, ground_off=0.0, stride_len=0.045, start_yaw=None):
     def pose(rig, f, x, y, z, yaw, phase, env):
         hop = abs(math.sin(phase)) * 0.0035 * env
         waddle = math.sin(phase) * 0.06 * env
@@ -91,7 +91,7 @@ def animate_pigeon_walk(rig, f_start, f_end, waypoints, step_freq=1.8, stride_sc
         kf_bone(rig, "tail_base", f, rot=(0.07 * math.sin(phase * 2.0) * env, 0.0, 0.0))
 
     key_pigeon_root_drop(rig, f_start, 0.0)
-    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames)
+    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw)
     key_pigeon_root_drop(rig, f_end, 0.0)
     _settle_pigeon(rig, f_end + 1, last)
     return last
@@ -105,7 +105,7 @@ def _settle_pigeon(rig, f, last):
 
 
 def animate_capybara_walk(rig, f_start, f_end, waypoints, step_freq=2.5, step_frames=2,
-                          ground=None, ground_off=0.0, stride_len=0.034):
+                          ground=None, ground_off=0.0, stride_len=0.034, start_yaw=None):
     def pose(rig, f, x, y, z, yaw, phase, env):
         hop = abs(math.sin(phase)) * 0.0022 * env
         roll = math.sin(phase) * 0.07 * env
@@ -119,7 +119,7 @@ def animate_capybara_walk(rig, f_start, f_end, waypoints, step_freq=2.5, step_fr
         kf_bone(rig, "ear.L", f, rot=(0.0, 0.14 * math.sin(phase * 2.0) * env, 0.0))
         kf_bone(rig, "ear.R", f, rot=(0.0, -0.14 * math.sin(phase * 2.0) * env, 0.0))
 
-    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames)
+    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw)
     x, y, z, yaw = last
     kf_obj(rig, f_end + 1, loc=(x, y, z), rot=(0.0, 0.0, yaw))
     for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body", "head", "ear.L", "ear.R"):
@@ -229,6 +229,102 @@ def pose_capybara_seated(rig, frame, lean=0.05, foot_tuck=0.45):
     kf_bone(rig, "arm.L", frame, rot=(-0.22, 0.0, 0.0))
     kf_bone(rig, "arm.R", frame, rot=(-0.22, 0.0, 0.0))
 
+
+def turn_in_place(rig, f0, f1, loc, yaw_a, yaw_b, step=2):
+    """Smooth turn on the spot (replaces an instant change of base yaw between two idle segments)."""
+    set_key_interp('BEZIER')
+    for f in range(int(f0), int(f1) + 1, step):
+        u = _smooth((f - f0) / float(max(1, f1 - f0)))
+        kf_obj(rig, f, loc=loc, rot=(0.0, 0.0, yaw_a + (yaw_b - yaw_a) * u))
+
+
+def _smooth(u):
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def animate_board_walk(rig, kind, f0, a, entry, pre_seat, seat, yaw0, yaw_door, yaw_seat, step_up=0.018, seat_lean=0.10):
+    """A hero gets into the car on foot - no jumping: turn to the door -> step up on to the floor (one leg lifted, the
+    body leans in, a pigeon steadies itself with its wings) -> walk across the floor -> step up on to the seat while
+    turning to face forward -> sit down (legs fold).  Yaw is continuous, every frame pair is keyed.
+    kind: 'pigeon' | 'capy'.  a: start (curb), entry: first foothold on the floor, pre_seat: floor point in front of the
+    seat, seat: seat point (x, y, z).  Returns the last frame (seat pose keyed)."""
+    from .compat import unwrap_yaw
+    set_key_interp('BEZIER')
+    pig = (kind == 'pigeon')
+    yd = unwrap_yaw(yaw0, yaw_door)
+    ys = unwrap_yaw(yd, yaw_seat)
+    dx = math.hypot(pre_seat[0] - entry[0], pre_seat[1] - entry[1])
+    t_up = max(14, int(math.hypot(entry[0] - a[0], entry[1] - a[1]) / 0.008) // 2 * 2)
+    t_turn, t_walk, t_seat, t_sit = 16, (int(dx / 0.011) // 2 * 2 if dx > 0.03 else 0), 12, 12
+    seat_drop = PIGEON_SEAT_DROP if pig else 0.0
+
+    def lerp3(p, q, u):
+        return tuple(p[i] + (q[i] - p[i]) * u for i in range(3))
+
+    def pose(f, pos, yaw, lift_l=0.0, lift_r=0.0, lean=0.0, wing=0.0, sit=0.0):
+        kf_obj(rig, f, loc=pos, rot=(0.0, 0.0, yaw))
+        if pig:
+            key_pigeon_root_drop(rig, f, seat_drop * sit)
+            kf_bone(rig, "pelvis", f, rot=(lean + 0.10 * sit, 0.0, 0.0))
+            kf_bone(rig, "leg.L", f, rot=(-0.85 * lift_l - 1.15 * sit, 0.0, 0.0))
+            kf_bone(rig, "leg.R", f, rot=(-0.85 * lift_r - 1.15 * sit, 0.0, 0.0))
+            kf_bone(rig, "foot.L", f, rot=(0.35 * lift_l + 0.45 * sit, 0.0, 0.0))
+            kf_bone(rig, "foot.R", f, rot=(0.35 * lift_r + 0.45 * sit, 0.0, 0.0))
+            w = 0.06 + 0.35 * wing + 0.06 * sit
+            kf_bone(rig, "wing_upper.L", f, rot=(0.0, -w, 0.0))
+            kf_bone(rig, "wing_upper.R", f, rot=(0.0, w, 0.0))
+            kf_bone(rig, "head", f, rot=(0.08 + 0.10 * lean, 0.0, 0.0))
+        else:
+            kf_bone(rig, "body", f, rot=(lean + 0.05 * sit, 0.0, 0.0))
+            kf_bone(rig, "foot.L", f, rot=(-0.55 * lift_l - 0.45 * sit, 0.0, 0.0))
+            kf_bone(rig, "foot.R", f, rot=(-0.55 * lift_r - 0.45 * sit, 0.0, 0.0))
+            kf_bone(rig, "arm.L", f, rot=(-0.60 * lift_r - 0.22 * sit - 0.5 * wing, 0.0, 0.0))
+            kf_bone(rig, "arm.R", f, rot=(-0.60 * lift_l - 0.22 * sit - 0.5 * wing, 0.0, 0.0))
+            kf_bone(rig, "head", f, rot=(0.06 * lean * 4, 0.0, 0.0))
+
+    def step_up_phase(fs, n, p0, p1, yaw_a, yaw_b, turn_from):
+        for k in range(0, n + 1, 2 if n > 1 else 1):
+            u = k / float(n)
+            e = _smooth(u)
+            pos = lerp3(p0, p1, e)
+            pos = (pos[0], pos[1], pos[2] + math.sin(math.pi * u) * step_up)
+            yaw = yaw_a + (yaw_b - yaw_a) * _smooth((u - turn_from) / max(0.01, 1.0 - turn_from))
+            lead = math.sin(math.pi * min(1.0, u * 1.7))                    # leading leg lifts first ...
+            trail = math.sin(math.pi * max(0.0, min(1.0, (u - 0.35) / 0.65)))  # ... the other one follows
+            pose(fs + k, pos, yaw, lift_l=lead, lift_r=trail * 0.8, lean=0.12 * math.sin(math.pi * u), wing=math.sin(math.pi * u))
+
+    f = f0
+    # 1. turn to the door
+    for k in range(0, t_turn + 1, 2):
+        pose(f + k, a, yaw0 + (yd - yaw0) * _smooth(k / float(t_turn)))
+    f += t_turn
+    # 2. step up on to the floor
+    step_up_phase(f, t_up, a, entry, yd, yd, 0.0)
+    f += t_up
+    # 3. walk across the floor (alternating legs)
+    if t_walk:
+        for k in range(0, t_walk + 1, 2):
+            u = k / float(t_walk)
+            ph = u * math.pi * 2.0 * max(1.0, t_walk / 12.0)
+            pos = lerp3(entry, pre_seat, u)
+            pose(f + k, (pos[0], pos[1], pos[2] + abs(math.sin(ph)) * 0.0025), yd,
+                 lift_l=max(0.0, math.sin(ph)) * 0.45, lift_r=max(0.0, -math.sin(ph)) * 0.45, lean=0.05)
+        f += t_walk
+    # 4. step up on to the seat, turning to face forward on the way
+    step_up_phase(f, t_seat, pre_seat, seat, yd, ys, 0.3)
+    f += t_seat
+    # 5. sit down
+    for k in range(0, t_sit + 1, 2):
+        u = _smooth(k / float(t_sit))
+        pose(f + k, (seat[0], seat[1], seat[2] - 0.003 * math.sin(math.pi * u)), ys, sit=u, lean=0.04 * math.sin(math.pi * u))
+    f += t_sit
+    if pig:
+        pose_pigeon_seated(rig, f, lean=seat_lean)
+    else:
+        pose_capybara_seated(rig, f, lean=0.05)
+    kf_obj(rig, f, loc=seat, rot=(0.0, 0.0, ys))
+    return f
 
 
 # camera animation now lives in core/camera.py (spline path + shake); keep old import path working

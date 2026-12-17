@@ -230,10 +230,10 @@ def build_billboard(collection, location, rot_z=0.0):
     # Wooden backing frame (width = 0.40, height = 0.50)
     _box_to_bm(bm, (0.0, 0.008, 0.53), (0.40, 0.022, 0.50), mat_idx=1)
 
-    # Two sturdy dark metal posts placed cleanly OUTSIDE the poster on the sides (sx = ±0.22)
-    for sx in (-0.22, 0.22):
-        _box_to_bm(bm, (sx, 0.012, 0.395), (0.026, 0.026, 0.79), mat_idx=0)
-        _box_to_bm(bm, (sx, 0.012, 0.015), (0.052, 0.052, 0.030), mat_idx=0)
+    # Two sturdy dark metal posts placed cleanly OUTSIDE the poster on the sides (sx = ±0.197, fitted by hand in Blender)
+    for sx in (-0.197, 0.197):
+        _box_to_bm(bm, (sx, 0.008, 0.395), (0.026, 0.026, 0.79), mat_idx=0)
+        _box_to_bm(bm, (sx, 0.008, 0.015), (0.052, 0.052, 0.030), mat_idx=0)
 
     # Front UV-mapped poster plane facing -Y (completely clear of posts!)
     w, h = 0.18, 0.225
@@ -251,8 +251,9 @@ def build_billboard(collection, location, rot_z=0.0):
     f_pos.loops[3][uv_layer].uv = (0.0, 1.0)
 
     # Overhead floodlight hood (lifted above poster so it casts light without blocking)
-    _box_to_bm(bm, (0.0, -0.045, 0.81), (0.34, 0.06, 0.016), mat_idx=0)
-    _box_to_bm(bm, (0.0, -0.052, 0.80), (0.30, 0.025, 0.008), mat_idx=3)
+    # (lowered onto the top edge of the poster, positions taken from the hand-fitted billboard in film.blend)
+    _box_to_bm(bm, (0.0, -0.032, 0.7696), (0.34, 0.060, 0.016), mat_idx=0)
+    _box_to_bm(bm, (0.0, -0.039, 0.7596), (0.30, 0.025, 0.008), mat_idx=3)
 
     obj, _ = finalize_mesh(bm, "Billboard_Ski_Mesh", "Billboard_Ski", collection, smooth=False)
     bm.free()

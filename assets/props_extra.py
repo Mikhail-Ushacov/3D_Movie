@@ -457,6 +457,9 @@ def add_point_glow(col, name, loc, energy, color=(1.0, 0.75, 0.45), radius=0.01,
     ld.energy = energy
     ld.color = color
     ld.shadow_soft_size = radius
+    # these are warm "spill" lights (dozens per street): with shadows on, EEVEE's shadow pool overflows
+    # ("Shadow buffer full ... 2167/2048") -> missing / flickering shadows and very slow frames
+    ld.use_shadow = False
     obj = bpy.data.objects.new(name, ld)
     obj.location = loc
     col.objects.link(obj)

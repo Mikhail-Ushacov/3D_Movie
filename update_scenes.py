@@ -4,7 +4,10 @@
   blender -b film.blend --python update_scenes.py                # auto: scenes whose .py changed
   blender -b film.blend --python update_scenes.py -- --audio-only   # only music/sfx (sound_map.py, audio.py)
   blender -b film.blend --python update_scenes.py -- --master-only  # only master_movie + audio
-  options: --no-save (do not write film.blend)   --all (every scene)
+  options: --no-save (do not write film.blend)   --all (every scene)   --full (always redo master + audio)
+
+Fast path: when only scene code changed and the scene reports the same sound events, the master and the
+soundtrack are kept (strips re-linked to the rebuilt scene) - no audio rebuild.
 
 Or open film.blend in Blender, open this file in the Text Editor and press Run Script
 (scenes: set WF_SCENES=4,5 or edit FORCE below; it does not save - use File > Save).
@@ -16,7 +19,17 @@ scenes that are NOT rebuilt are read back from scene["wf_events"], so the soundt
 import os
 import sys
 import json
+import time
 import bpy
+
+_T0 = time.time()
+_TL = [time.time()]
+
+
+def lap(label):
+    now = time.time()
+    print(f"[update] {label}: {now - _TL[0]:.1f}s")
+    _TL[0] = now
 
 FORCE = ""   # e.g. "4,5" when running from the Text Editor
 
@@ -78,12 +91,14 @@ if not rebuild and not do_audio:
     sys.exit(0) if bpy.app.background else None
     raise SystemExit
 
+lap("hash/prep")
 # ---- remove the old versions of the scenes to rebuild ----
 try:
     if bpy.context.active_object and bpy.context.active_object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
 except Exception:
     pass
+old_events = {n: bpy.data.scenes[n].get("wf_events", "") for n in rebuild if bpy.data.scenes.get(n)}
 tmp = None
 if rebuild:
     tmp = bpy.data.scenes.new("__update_tmp__")
@@ -104,9 +119,9 @@ for n in rebuild:
             pass
     bpy.data.scenes.remove(sc)
 if rebuild:
-    for _ in range(3):
-        bpy.data.orphans_purge(do_recursive=True)
+    bpy.data.orphans_purge(do_recursive=True)
 
+lap("remove old scenes + purge")
 # ---- rebuild ----
 timing.reset_events()
 for n in names:                                         # events of scenes that stay as they are
@@ -126,11 +141,13 @@ if rebuild:
     reset_material_cache()
     print("[update] hero library...")
     lib = HeroAssetLibrary(build_scene=tmp)
+    lap("hero library")
     for n in names:
         if n in rebuild:
             print(f"[update] building {n}...")
             sc = fns[n](lib)
             wf_state.store_events(sc, timing.EVENTS)
+            lap(f"build {n}")
     bpy.data.scenes.remove(tmp)
     for sc in bpy.data.scenes:
         for vl in sc.view_layers:
@@ -143,7 +160,34 @@ if rebuild:
                     except Exception:
                         pass
 
-if do_audio:
+# FAST PATH: the sound and the master did not change and the rebuilt scenes report the same sound events ->
+# keep the master (and its sound strips), just point the scene strips at the new scenes and refresh only the
+# preview audio of the rebuilt scenes.  Saves the master/audio rebuild (~1 min).  --full forces the old way.
+fast = False
+if rebuild and "--full" not in flags and not flags & {"--audio-only", "--master-only"}:
+    same_events = all(bpy.data.scenes[n].get("wf_events", "") == old_events.get(n) for n in rebuild)
+    strips_ok = False
+    if same_events and cur["audio"] == old.get("audio") and cur["master"] == old.get("master") and master.get("wf_specs"):
+        se = master.sequence_editor
+        coll = (se.strips if hasattr(se, "strips") else se.sequences) if se else []
+        by_name = {st.name: st for st in coll if st.type == 'SCENE'}
+        strips_ok = all(f"Strip_{n}" in by_name for n in rebuild)
+    if strips_ok:
+        for n in rebuild:
+            st = by_name[f"Strip_{n}"]
+            st.scene = bpy.data.scenes[n]
+            st.scene_input = 'CAMERA'
+        from core.audio import add_preview_audio
+        add_preview_audio(only=rebuild)
+        fast = True
+        do_audio = False
+        set_active_scene(master, update=not bpy.app.background)
+        lap("fast path: relink master strips + scene preview audio")
+    else:
+        print("[update] fast path not possible (events/audio/master changed) - full master + audio")
+if fast:
+    pass
+elif do_audio:
     print("[update] master + audio...")
     from scenes.master_movie import build_master_film_scene, enable_live_scene_auto_switch
     if "--audio-only" in flags:
@@ -153,7 +197,8 @@ if do_audio:
     else:
         master = build_master_film_scene()
         enable_live_scene_auto_switch()
-    set_active_scene(master)
+    set_active_scene(master, update=not bpy.app.background)
+    lap("master + audio")
 
 keys = set(rebuild) | ({"audio", "master"} if do_audio else set())
 if rebuild:
@@ -161,5 +206,6 @@ if rebuild:
 wf_state.record(master, root, keys if cur["shared"] == old.get("shared") or rebuild == set(names) else keys - {"shared"})
 if bpy.app.background and "--no-save" not in flags and bpy.data.filepath:
     bpy.ops.wm.save_mainfile()
+    lap("save")
     print("[update] saved", bpy.data.filepath)
-print("[update] done")
+print(f"[update] done in {time.time() - _T0:.1f}s")

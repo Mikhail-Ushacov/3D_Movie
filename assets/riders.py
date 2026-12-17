@@ -76,10 +76,12 @@ def _smooth(vals, k):
 
 def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.45, pitch_gain=1.0, step=2,
                   air=None, hide_outside=True, extra_pitch=0.0, sit_tilt=0.0, s_fn=None, poses=None, yaw_off=0.0, anchors=None,
-                  smooth=7):
+                  smooth=7, air_dense=False):
     """root: object (empty) whose origin is on the snow.  Faces -Y when yaw = 0.
     air: list of dicts {f0, f1, h, flip (turns about X, +1 = forward), spin (turns about Z), roll (turns about Y)}
-         that add a ballistic hop and rotations (all return to 0 mod 2pi at the end).
+         that add a ballistic hop and rotations (all return to 0 mod 2pi at the end).  Optional 'rot' = (u0, u1): the rotations only run
+         between these fractions of the flight (a trick that starts after take-off and is finished before the landing).
+         air_dense: key every frame inside the air windows (fast rotations stay smooth).
     Heading / pitch / bank are computed for EVERY frame from a window of the path and then low-pass filtered, so the
     rider glides instead of twitching (the old per-sample finite differences made sleds and skiers jitter).
     The object is hidden (scale pop) outside [f0, f1]."""
@@ -123,6 +125,8 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
     keys = list(range(0, len(fr), step))
     if keys[-1] != len(fr) - 1:
         keys.append(len(fr) - 1)
+    if air_dense:
+        keys = sorted(set(keys) | {i for i, f_ in enumerate(fr) if any(a['f0'] - 2 <= f_ <= a['f1'] + 2 for a in air)})
     for i in keys:
         f = fr[i]
         p = P[i]
@@ -138,7 +142,11 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
                 u = (f - a['f0']) / max(1, a['f1'] - a['f0'])
                 zb = a['z0'] + (a['z1'] - a['z0']) * u + a.get('h', 0.0) * 4 * u * (1 - u)
                 zz = max(zz, zb + lift)
-                e = ease(u, 'inout')
+                if a.get('rot'):
+                    u0, u1 = a['rot']
+                    e = ease((u - u0) / max(1e-6, u1 - u0), 'inout')
+                else:
+                    e = ease(u, 'inout')
                 rx += 2 * math.pi * a.get('flip', 0.0) * e
                 rz += 2 * math.pi * a.get('spin', 0.0) * e
                 ry += 2 * math.pi * a.get('roll', 0.0) * e

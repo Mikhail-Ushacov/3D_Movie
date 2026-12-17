@@ -282,7 +282,7 @@ class Mix:
 
     # ---------- music
     def music_item(self, scene, spec, at=None, to=None, src_in=0.0, gain=0.0, fi=2.0, fo=3.0, auto=None,
-                   ends=None, cuts=None, lufs=-20.0, hp=None, lp=None, active_end=None, from_f=None, name=""):
+                   ends=None, cuts=None, lufs=-20.0, hp=None, lp=None, active_end=None, from_f=None, name="", slow=None):
         x = load(spec)
         self.used.append(spec)
         if cuts:                                          # remove source intervals (s), crossfaded
@@ -311,6 +311,18 @@ class Mix:
             cut = int((gt(scene, from_f) - t0) * SR)
             x = x[cut:]
             t0 = gt(scene, from_f)
+        if slow:                                          # slow motion: tape-style rate dip (slows down and drops in pitch) over frames fa..fb
+            fa, fb, rmin = slow
+            ta, tb = gt(scene, fa) - t0, gt(scene, fb) - t0
+            n_est = int(len(x) * 1.15) + SR
+            tt = np.arange(n_est) / SR
+            u = np.clip((tt - ta) / max(tb - ta, 1e-6), 0.0, 1.0)
+            rate = 1.0 - (1.0 - rmin) * np.sin(np.pi * u) ** 2
+            pos = np.concatenate([[0.0], np.cumsum(rate)[:-1]])
+            k = int(np.searchsorted(pos, len(x) - 1))
+            pos = pos[:k]
+            xi = np.arange(len(x))
+            x = np.stack([np.interp(pos, xi, x[:, c]) for c in range(x.shape[1])], axis=1).astype(np.float32)
         if to is not None:
             n = int((gt(scene, to) - t0) * SR)
             x = x[:max(n, 1)]
