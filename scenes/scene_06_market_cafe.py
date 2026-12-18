@@ -17,12 +17,13 @@ from mathutils import Vector
 from core.compat import (
     make_collection, build_sky_world, configure_scene_base, finalize_mesh,
     kf_obj, kf_bone, set_key_interp, flush_interp, _fcurves_of,
+    get_mat_tree, set_bsdf, srgb_to_linear, rec_interp_path,
 )
 from core.materials import get_snow_material, get_wood_material, get_matte_material, get_emissive_material
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
 from core.camera import add_shot
 from core.choreo import Actor
-from core.fx import create_falling_snow_system, create_steam_volume_box, create_firework_burst
+from core.fx import create_falling_snow_system
 from core.terrain import GroundSampler, heightfield, fbm, mountain_range
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
@@ -295,12 +296,597 @@ def build_town(col, ground, rng):
         build_pine_tree(col, f"Far_Pine_{k}", (x, y, gz - 0.01), height=rng.uniform(1.0, 2.2), snow_covered=True)
 
 
+# ====================================================================== mug steam
+def build_mug_steam(col, name, base, width=0.10, height=0.17, density=26.0, seed=1, total=None):
+    """One realistic steam column above a mug.  `base` = centre of the cocoa surface.  A thin volume box; the shader makes
+    thin, vertically stretched wisps that leave the cocoa as a narrow column, widen, meander and thin out with height
+    (no hard box edges: radius mask with ragged noise edge + base / top fade).  All motion is a function of time T that
+    comes from an animated Mapping node (same trick as core.fx.create_steam_volume_box)."""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x *= width
+        v.co.y *= width
+        v.co.z *= height
+    obj, _ = finalize_mesh(bm, name + "_Mesh", name, col, smooth=False)
+    bm.free()
+    obj.location = (base[0], base[1], base[2] + height / 2.0)
+    obj.display_type = 'WIRE'
+
+    mat = bpy.data.materials.new(f"Mat_{name}")
+    nt = get_mat_tree(mat)
+    nodes, links = nt.nodes, nt.links
+    nodes.clear()
+
+    def M(op, a=None, b=None, c=None, clamp=False):
+        n = nodes.new('ShaderNodeMath')
+        n.operation = op
+        n.use_clamp = clamp
+        for i, v in enumerate((a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = float(v)
+            else:
+                links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def MR(val, lo, hi, o0, o1):
+        n = nodes.new('ShaderNodeMapRange')
+        n.interpolation_type = 'SMOOTHSTEP'
+        n.clamp = True
+        n.inputs['From Min'].default_value, n.inputs['From Max'].default_value = lo, hi
+        n.inputs['To Min'].default_value, n.inputs['To Max'].default_value = o0, o1
+        links.new(val, n.inputs['Value'])
+        return n.outputs['Result']
+
+    out = nodes.new('ShaderNodeOutputMaterial')
+    vol = nodes.new('ShaderNodeVolumePrincipled')
+    set_bsdf(vol, 'Color', srgb_to_linear((0.97, 0.98, 1.0)))
+    set_bsdf(vol, 'Anisotropy', 0.35)
+    tc = nodes.new('ShaderNodeTexCoord')
+    sep = nodes.new('ShaderNodeSeparateXYZ')
+    links.new(tc.outputs['Generated'], sep.inputs['Vector'])
+    gx, gy, h = sep.outputs['X'], sep.outputs['Y'], sep.outputs['Z']
+    # time (seconds) = X of an animated Mapping node
+    tmap = nodes.new('ShaderNodeMapping')
+    tsep = nodes.new('ShaderNodeSeparateXYZ')
+    links.new(tmap.outputs['Vector'], tsep.inputs['Vector'])
+    T = tsep.outputs['X']
+    # column centre: gentle sway that grows with height
+    ph = seed * 1.7
+    swx = M('MULTIPLY', h, M('ADD', M("MULTIPLY", M("SINE", M("ADD", M("MULTIPLY", T, 1.9), ph)), 0.095),
+                              M('MULTIPLY', M('SINE', M('ADD', M('MULTIPLY', T, 4.3), ph * 2.3)), 0.020)))
+    swy = M('MULTIPLY', h, M('ADD', M("MULTIPLY", M("SINE", M("ADD", M("MULTIPLY", T, 1.4), ph + 1.3)), 0.085),
+                              M('MULTIPLY', M('SINE', M('ADD', M('MULTIPLY', T, 3.7), ph * 1.9)), 0.018)))
+    px = M('SUBTRACT', gx, M('ADD', 0.5, swx))
+    py = M('SUBTRACT', gy, M('ADD', 0.5, swy))
+    r = M('SQRT', M('ADD', M('MULTIPLY', px, px), M('MULTIPLY', py, py)))
+    # wisp noise: stretched along Z, scrolling upward (a bit faster higher up), domain-warped by the noise's own distortion
+    rise = 3.2
+    zc = M('SUBTRACT', M('MULTIPLY', h, 4.6), M('MULTIPLY', T, rise))
+    nvec = nodes.new('ShaderNodeCombineXYZ')
+    links.new(M('MULTIPLY', px, 12.0), nvec.inputs['X'])
+    links.new(M('MULTIPLY', py, 12.0), nvec.inputs['Y'])
+    links.new(zc, nvec.inputs['Z'])
+    noise = nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 1.0
+    noise.inputs['Detail'].default_value = 4.0
+    noise.inputs['Roughness'].default_value = 0.55
+    noise.inputs['Distortion'].default_value = 1.2
+    links.new(nvec.outputs['Vector'], noise.inputs['Vector'])
+    nz = noise.outputs['Fac']
+    wisps = MR(nz, 0.34, 0.66, 0.0, 1.0)
+    # radius of the column: narrow at the cocoa, wider higher; ragged edge from the noise
+    R = M('MULTIPLY_ADD', M('POWER', h, 0.8), 0.17, 0.12)
+    q = M('ADD', M('DIVIDE', r, R), M('MULTIPLY', M('SUBTRACT', nz, 0.5), 0.55))
+    radial = MR(q, 0.25, 1.0, 1.0, 0.0)
+    base_fade = MR(h, 0.0, 0.09, 0.0, 1.0)
+    top_fade = MR(h, 0.25, 0.95, 1.0, 0.0)
+    dens = M('MULTIPLY', M('MULTIPLY', M('MULTIPLY', wisps, radial), M('MULTIPLY', base_fade, top_fade)), float(density))
+    links.new(dens, vol.inputs['Density'])
+    links.new(vol.outputs['Volume'], out.inputs['Volume'])
+    obj.data.materials.append(mat)
+
+    total = total or timing.total()
+    dur = (total - 1) / 24.0
+    set_key_interp('LINEAR')
+    sock = tmap.inputs['Location']
+    sock.default_value = (0.0, 0.0, 0.0)
+    sock.keyframe_insert(data_path="default_value", frame=1)
+    rec_interp_path(tmap.id_data, sock.path_from_id('default_value'), 1)
+    sock.default_value = (dur, 0.0, 0.0)
+    sock.keyframe_insert(data_path="default_value", frame=total)
+    rec_interp_path(tmap.id_data, sock.path_from_id('default_value'), total)
+    set_key_interp('BEZIER')
+    obj.visible_shadow = False
+    return obj
+
+
+# ====================================================================== snow: none under the veranda roof
+def shelter_snow(snow_objs, lo, hi, margin=0.07):
+    """Edit the camera-following snow node groups (core.fx) so that flakes whose world position is inside the box lo..hi
+    shrink to nothing (the veranda roof keeps snow off the heroes); flakes outside - the background - are unchanged."""
+    for ob in snow_objs:
+        tree = ob.modifiers["SnowFall"].node_group
+        nd, ln = tree.nodes, tree.links
+        setpos = next(n for n in nd if n.bl_idname == 'GeometryNodeSetPosition')
+        iop = next(n for n in nd if n.bl_idname == 'GeometryNodeInstanceOnPoints')
+        pos_socket = setpos.inputs['Position'].links[0].from_socket          # world position of the flake
+        scale_socket = iop.inputs['Scale'].links[0].from_socket
+
+        def math_(op, a, b, clamp=False):
+            m = nd.new('ShaderNodeMath')
+            m.operation = op
+            m.use_clamp = clamp
+            for i, v in enumerate((a, b)):
+                if isinstance(v, (int, float)):
+                    m.inputs[i].default_value = float(v)
+                else:
+                    ln.new(v, m.inputs[i])
+            return m.outputs[0]
+        sp = nd.new('ShaderNodeSeparateXYZ')
+        ln.new(pos_socket, sp.inputs['Vector'])
+        depth = None
+        for ax, (a, b) in zip(('X', 'Y', 'Z'), zip(lo, hi)):
+            v = sp.outputs[ax]
+            d = math_('MINIMUM', math_('SUBTRACT', v, a), math_('SUBTRACT', b, v))
+            depth = d if depth is None else math_('MINIMUM', depth, d)
+        inside = math_('MULTIPLY', depth, 1.0 / margin, clamp=True)
+        keep = math_('SUBTRACT', 1.0, inside, clamp=True)
+        vm = nd.new('ShaderNodeVectorMath')
+        vm.operation = 'SCALE'
+        ln.new(scale_socket, vm.inputs[0])
+        ln.new(keep, vm.inputs['Scale'])
+        ln.new(vm.outputs['Vector'], iop.inputs['Scale'])
+
+
+# ====================================================================== sky (Chinese new-year) lanterns
+def _sky_lantern_proto(name):
+    """Unit lantern (height 1, radius ~0.45, origin at the bottom rim): body, gold bands, flame.  Materials 0 paper, 1 gold, 2 flame."""
+    bm = bmesh.new()
+    segs = 14
+    prof = [(0.0, 0.30), (0.07, 0.34), (0.40, 0.46), (0.78, 0.45), (0.95, 0.30)]
+    rings = [[bm.verts.new((r * math.cos(2 * math.pi * k / segs), r * math.sin(2 * math.pi * k / segs), z)) for k in range(segs)] for z, r in prof]
+    for i in range(len(rings) - 1):
+        for k in range(segs):
+            f = bm.faces.new((rings[i][k], rings[i][(k + 1) % segs], rings[i + 1][(k + 1) % segs], rings[i + 1][k]))
+            f.material_index = 1 if i == 0 else 0
+    top = bm.verts.new((0.0, 0.0, 1.0))
+    for k in range(segs):
+        f = bm.faces.new((rings[-1][k], rings[-1][(k + 1) % segs], top))
+        f.material_index = 1
+    ret = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.09)
+    for v in ret["verts"]:
+        v.co += Vector((0.0, 0.0, 0.10))
+        for f in v.link_faces:
+            f.material_index = 2
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.polygons.foreach_set('use_smooth', [True] * len(mesh.polygons))
+    mesh.update()
+    return mesh
+
+
+def _lantern_mats(idx, c_bottom, c_top, strength=4.5):
+    mat = bpy.data.materials.new(f"Mat_S06_SkyLantern_{idx}")
+    nt = get_mat_tree(mat)
+    nodes, links = nt.nodes, nt.links
+    nodes.clear()
+    out = nodes.new('ShaderNodeOutputMaterial')
+    em = nodes.new('ShaderNodeEmission')
+    em.inputs['Strength'].default_value = strength
+    tc = nodes.new('ShaderNodeTexCoord')
+    sp = nodes.new('ShaderNodeSeparateXYZ')
+    ramp = nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.05
+    ramp.color_ramp.elements[0].color = srgb_to_linear(c_bottom)
+    ramp.color_ramp.elements[1].position = 0.95
+    ramp.color_ramp.elements[1].color = srgb_to_linear(c_top)
+    links.new(tc.outputs['Object'], sp.inputs['Vector'])
+    links.new(sp.outputs['Z'], ramp.inputs['Fac'])
+    links.new(ramp.outputs['Color'], em.inputs['Color'])
+    links.new(em.outputs['Emission'], out.inputs['Surface'])
+    return mat
+
+
+def _glow_halo_mat(idx, color):
+    """Soft round halo: emission that fades to transparent toward the silhouette (alpha-blended sphere)."""
+    mat = bpy.data.materials.new(f"Mat_S06_LanternHalo_{idx}")
+    nt = get_mat_tree(mat)
+    nodes, links = nt.nodes, nt.links
+    nodes.clear()
+    out = nodes.new('ShaderNodeOutputMaterial')
+    em = nodes.new('ShaderNodeEmission')
+    tr = nodes.new('ShaderNodeBsdfTransparent')
+    mix = nodes.new('ShaderNodeMixShader')
+    lw = nodes.new('ShaderNodeLayerWeight')
+    lw.inputs['Blend'].default_value = 0.5
+    inv = nodes.new('ShaderNodeMath')
+    inv.operation = 'SUBTRACT'
+    inv.inputs[0].default_value = 1.0
+    sq = nodes.new('ShaderNodeMath')
+    sq.operation = 'POWER'
+    sq.inputs[1].default_value = 3.0
+    em.inputs['Color'].default_value = srgb_to_linear(color)
+    em.inputs["Strength"].default_value = 1.0
+    links.new(lw.outputs['Facing'], inv.inputs[1])
+    links.new(inv.outputs[0], sq.inputs[0])
+    links.new(sq.outputs[0], mix.inputs['Fac'])
+    links.new(tr.outputs['BSDF'], mix.inputs[1])
+    links.new(em.outputs['Emission'], mix.inputs[2])
+    links.new(mix.outputs['Shader'], out.inputs['Surface'])
+    for attr, val in (("surface_render_method", 'BLENDED'), ("blend_method", 'BLEND'), ("use_transparency_overlap", False),
+                      ("show_transparent_back", False)):
+        try:
+            setattr(mat, attr, val)
+        except Exception:
+            pass
+    return mat
+
+
+def build_sky_lanterns(col, rng, first, last, count=56):
+    """Chinese new-year sky lanterns released from the town: they rise slowly, sway and drift away over the fireworks."""
+    palette = [((1.0, 0.62, 0.20), (0.86, 0.07, 0.04)), ((1.0, 0.78, 0.32), (1.0, 0.38, 0.08)), ((1.0, 0.80, 0.42), (1.0, 0.50, 0.14)),
+               ((1.0, 0.55, 0.30), (0.78, 0.05, 0.10))]
+    protos = []
+    for i, (cb, ct) in enumerate(palette):
+        me = _sky_lantern_proto(f"S06_SkyLantern{i}")
+        me.materials.append(_lantern_mats(i, cb, ct))
+        me.materials.append(get_emissive_material("Mat_S06_Lantern_Gold", (1.0, 0.72, 0.18), strength=4.0))
+        me.materials.append(get_emissive_material("Mat_S06_Lantern_Flame", (1.0, 0.85, 0.45), strength=9.0))
+        halo = bpy.data.meshes.new(f"S06_LanternHalo{i}_Mesh")
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0)
+        bm.to_mesh(halo)
+        bm.free()
+        halo.materials.append(_glow_halo_mat(i, ct if i % 2 else cb))
+        protos.append((me, halo))
+    lanterns = []
+    for k in range(count):
+        near = k >= count - 8
+        if near:
+            y0 = rng.uniform(-5.4, -2.8)
+            side = rng.choice((-1.0, 1.0))
+            x0 = 1.5 + side * rng.uniform(2.9, 6.5)
+            z0 = rng.uniform(-0.2, 0.5)
+            hgt = rng.uniform(0.07, 0.11)
+            t0 = rng.uniform(1010, 1600)
+        else:
+            y0 = rng.uniform(-17.0, -7.2)
+            x0 = rng.uniform(-9.5, 9.5) * (0.55 + 0.045 * (-y0))
+            z0 = rng.uniform(-1.4, -0.6)
+            hgt = 0.11 + 0.009 * (-y0 - 6.0) + rng.uniform(-0.015, 0.03)
+            t0 = rng.uniform(880, 1750)
+        vz = rng.uniform(0.0042, 0.0085) * (0.5 if near else 1.0)
+        vx = rng.uniform(-0.0008, 0.0016)
+        vy = rng.uniform(-0.0014, 0.0002)
+        t0 = int(t0)
+        me, halo = protos[k % len(protos)]
+        o = bpy.data.objects.new(f"S06_SkyLantern_{k}", me)
+        col.objects.link(o)
+        o.visible_shadow = False
+        h = bpy.data.objects.new(f"S06_SkyLantern_{k}_Halo", halo)
+        col.objects.link(h)
+        h.parent = o
+        h.location = (0.0, 0.0, 0.42)
+        h.scale = (1.5, 1.5, 1.7)
+        h.visible_shadow = False
+        ph = rng.uniform(0, 6.28)
+        yaw0 = rng.uniform(0, 6.28)
+        step = 16
+        f = t0
+        while f <= last + step:
+            fr = min(f, last)
+            dt = fr - t0
+            sway = 0.10 * math.sin(dt / 24.0 * 0.9 + ph)
+            loc = (x0 + vx * dt + sway, y0 + vy * dt + 0.06 * math.sin(dt / 24.0 * 0.6 + ph * 1.7), z0 + vz * dt * (1.0 + 0.15 * math.sin(dt / 24.0 * 0.4 + ph)))
+            rot = (0.07 * math.sin(dt / 24.0 * 1.1 + ph), 0.07 * math.cos(dt / 24.0 * 0.8 + ph), yaw0 + dt * 0.004)
+            sc = hgt * min(1.0, 0.05 + dt / 14.0)
+            kf_obj(o, fr, loc=loc, rot=rot, scale=(sc, sc, sc))
+            if fr >= last:
+                break
+            f += step
+        kf_obj(o, t0 - 1, scale=(0.0001,) * 3)
+        lanterns.append(o)
+    return lanterns
+
+
+# ====================================================================== fireworks (richer than core.fx.create_firework_burst)
+_OCT_V = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], dtype=np.float64)
+_OCT_F = [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)]
+FW_KINDS = ["peony", "chrysanthemum", "ring", "willow", "heart", "saturn", "star", "spiral", "palm", "cluster", "crackle", "double_ring", "fountain", "butterfly"]
+FW_COLORS = [(1.0, 0.22, 0.18), (1.0, 0.72, 0.18), (0.25, 0.75, 1.0), (0.40, 1.0, 0.45), (1.0, 0.35, 0.78), (0.78, 0.50, 1.0), (1.0, 0.98, 0.86),
+             (1.0, 0.55, 0.12), (0.30, 1.0, 0.90)]
+
+
+def _fib_sphere(n):
+    i = np.arange(n) + 0.5
+    phi = np.arccos(1.0 - 2.0 * i / n)
+    th = math.pi * (1.0 + 5.0 ** 0.5) * i
+    return np.stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)], axis=1)
+
+
+def _fw_shape(kind, n, rng):
+    """-> (directions (n,3), speed multipliers (n,)) for one burst component, in the burst's local frame (camera looks along -Y: XZ is the screen plane)."""
+    ones = np.ones(n)
+    if kind == "sphere":
+        return _fib_sphere(n) + rng.normal(0, 0.04, (n, 3)), rng.choice([0.72, 1.0], size=n, p=[0.3, 0.7])
+    if kind == "ring":
+        a = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        tilt = rng.uniform(0.25, 1.15)
+        return np.stack([np.cos(a), np.sin(a) * math.sin(tilt) * 0.55, np.sin(a) * math.cos(tilt)], axis=1), ones
+    if kind == "heart":
+        t = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        hx = 16 * np.sin(t) ** 3
+        hz = 13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)
+        return np.stack([hx / 17.0, np.zeros_like(t), hz / 17.0 + 0.1], axis=1), ones
+    if kind == "star":
+        pts = []
+        for k in range(10):
+            a = math.pi / 2 + k * math.pi / 5
+            rr = 1.0 if k % 2 == 0 else 0.42
+            pts.append((rr * math.cos(a), rr * math.sin(a)))
+        pts.append(pts[0])
+        out = []
+        per = n // 10
+        for k in range(10):
+            for j in range(per):
+                u = j / per
+                out.append((pts[k][0] * (1 - u) + pts[k + 1][0] * u, 0.0, pts[k][1] * (1 - u) + pts[k + 1][1] * u))
+        return np.array(out), np.ones(len(out))
+    if kind == "spiral":
+        arms = 3
+        out, mult = [], []
+        per = n // arms
+        for a_ in range(arms):
+            for j in range(per):
+                u = j / per
+                ang = 2 * math.pi * (1.35 * u) + a_ * 2 * math.pi / arms
+                rr = 0.12 + 0.88 * u
+                out.append((rr * math.cos(ang), 0.1 * (u - 0.5), rr * math.sin(ang)))
+        return np.array(out), np.ones(len(out))
+    if kind == "palm":
+        arms = 9
+        per = n // arms
+        out, mult = [], []
+        for a_ in range(arms):
+            az = 2 * math.pi * a_ / arms + rng.uniform(-0.15, 0.15)
+            el = rng.uniform(0.15, 0.95)
+            d = np.array([math.cos(az) * math.cos(el), math.sin(az) * math.cos(el) * 0.6, math.sin(el)])
+            for j in range(per):
+                out.append(d)
+                mult.append(0.25 + 0.75 * (j / per))
+        return np.array(out), np.array(mult)
+    if kind == "fountain":
+        a = rng.uniform(0.0, 0.50, n)
+        ph = rng.uniform(0, 2 * math.pi, n)
+        return np.stack([np.sin(a) * np.cos(ph), np.sin(a) * np.sin(ph), np.cos(a)], axis=1), rng.uniform(0.45, 1.0, n)
+    if kind == "butterfly":
+        t = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        rr = np.exp(np.cos(t)) - 2 * np.cos(4 * t) - np.sin(t / 12) ** 5
+        return np.stack([np.sin(t) * rr / 3.2, np.zeros_like(t), np.cos(t) * rr / 3.2 + 0.1], axis=1), ones
+    return _fib_sphere(n), ones
+
+
+def fw_burst(col, name, center, f0, color, kind="sphere", radius=1.2, n=130, seed=1, life=90, spark=0.02, trail=0, droop=0.45,
+             peak=14.0, color2=None, strobe=False, flash=0.0, tilt=0.0, roll=0.0):
+    """One burst component (own mesh).  Sparks fly out along `kind` directions (shape key Burst, eased out), sink with gravity
+    (shape key Droop) and fade.  trail=1/2 adds 1/2 dimmer streak sparks behind every head.  `f0` = story frame of the explosion."""
+    rng = np.random.default_rng(seed)
+    dirs, mult = _fw_shape(kind, n, rng)
+    n = len(dirs)
+    if tilt or roll:                                   # rotate the whole shape about the Y axis (roll) / X axis (tilt)
+        cr, sr, ct_, st_ = math.cos(roll), math.sin(roll), math.cos(tilt), math.sin(tilt)
+        dirs = dirs @ np.array([[cr, 0, sr], [0, 1, 0], [-sr, 0, cr]]).T @ np.array([[1, 0, 0], [0, ct_, -st_], [0, st_, ct_]]).T
+    lags = (1.0, 0.90, 0.80)[:1 + trail]
+    sizes = (1.0, 0.72, 0.52)
+    verts, faces, fmat, burst_off, droop_off = [], [], [], [], []
+    for i in range(n):
+        d = dirs[i] * mult[i] * radius
+        dv = np.array([0.0, 0.0, -droop * radius * (0.75 + 0.5 * mult[i])])
+        for k, lag in enumerate(lags):
+            o = len(verts)
+            verts.extend((_OCT_V * spark * sizes[k]).tolist())
+            faces.extend([tuple(o + a for a in f) for f in _OCT_F])
+            fmat.extend([0 if k == 0 else 1] * 8)
+            burst_off.extend([d * lag] * 6)
+            droop_off.extend([dv * lag] * 6)
+    me = bpy.data.meshes.new(name + "_Mesh")
+    me.from_pydata([tuple(v) for v in verts], [], faces)
+    me.update()
+    for p, m_ in zip(me.polygons, fmat):
+        p.material_index = m_
+    obj = bpy.data.objects.new(name, me)
+    obj.location = center
+    col.objects.link(obj)
+    obj.visible_shadow = False
+    obj.shape_key_add(name="Basis")
+    kb_b = obj.shape_key_add(name="Burst")
+    kb_d = obj.shape_key_add(name="Droop")
+    base = np.array(verts, dtype=np.float32)
+    kb_b.data.foreach_set('co', (base + np.array(burst_off, dtype=np.float32)).ravel())
+    kb_d.data.foreach_set('co', (base + np.array(droop_off, dtype=np.float32)).ravel())
+    ems = []
+    for mi in range(2 if trail else 1):
+        mat = bpy.data.materials.new(f"{name}_Mat{mi}")
+        nt = get_mat_tree(mat)
+        nt.nodes.clear()
+        out = nt.nodes.new('ShaderNodeOutputMaterial')
+        em = nt.nodes.new('ShaderNodeEmission')
+        em.inputs['Color'].default_value = (color[0], color[1], color[2], 1.0)
+        em.inputs['Strength'].default_value = 0.0
+        nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
+        obj.data.materials.append(mat)
+        ems.append(em)
+    set_key_interp('BEZIER')
+    T = timing.T
+    kb = obj.data.shape_keys.key_blocks
+    for fr, v in ((f0 - 2, 0.0), (f0 + 3, 0.52), (f0 + 9, 0.80), (f0 + 26, 0.97), (f0 + life, 1.0)):
+        kb["Burst"].value = v
+        kb["Burst"].keyframe_insert("value", frame=T(fr))
+    for fr, v in ((f0 + 6, 0.0), (f0 + life * 0.5, 0.22), (f0 + life, 1.0)):
+        kb["Droop"].value = v
+        kb["Droop"].keyframe_insert("value", frame=T(fr))
+    for mi, em in enumerate(ems):
+        pk = peak if mi == 0 else peak * 0.55
+        end_f = life if mi == 0 else life * 0.6
+        sock = em.inputs['Strength']
+        keys = [(f0 - 3, 0.0), (f0 - 1, 0.0), (f0 + 2, pk), (f0 + end_f * 0.45, pk * 0.5), (f0 + end_f * 0.85, pk * 0.18), (f0 + end_f, 0.0)]
+        if strobe and mi == 0:
+            keys = [(f0 - 3, 0.0), (f0 - 1, 0.0), (f0 + 2, pk)]
+            r2 = random.Random(seed)
+            for fr in range(f0 + 12, f0 + life - 4, 3):
+                keys.append((fr, pk * r2.uniform(0.04, 0.9)))
+            keys.append((f0 + life, 0.0))
+        for fr, val in keys:
+            sock.default_value = val
+            sock.keyframe_insert("default_value", frame=T(fr))
+        if color2 is not None:
+            csock = em.inputs['Color']
+            for fr, c in ((f0 + life * 0.28, color), (f0 + life * 0.5, color2)):
+                csock.default_value = (c[0], c[1], c[2], 1.0)
+                csock.keyframe_insert("default_value", frame=T(fr))
+    for fr, sc in ((f0 - 4, 0.0001), (f0 - 2, 1.0), (f0 + life + 1, 1.0), (f0 + life + 2, 0.0001)):
+        obj.scale = (sc, sc, sc)
+        obj.keyframe_insert("scale", frame=T(fr))
+    if flash > 0:
+        ld = bpy.data.lights.new(name + "_Light", 'POINT')
+        ld.color = color
+        ld.shadow_soft_size = 0.3
+        ld.use_shadow = False                          # dozens of these: shadow maps would overflow EEVEE's pool
+        lo = bpy.data.objects.new(name + "_Light", ld)
+        lo.location = center
+        col.objects.link(lo)
+        for fr, e in ((f0 - 2, 0.0), (f0 + 1, 2200.0 * flash), (f0 + 24, 500.0 * flash), (f0 + life * 0.8, 0.0)):
+            ld.energy = e
+            ld.keyframe_insert("energy", frame=T(fr))
+    return obj
+
+
+def fw_rocket(col, name, end, f_burst, start=None, color=(1.0, 0.82, 0.5), flight=26):
+    """Launch streak: a bright head with a tapering tail climbs to the burst point, arriving at `f_burst`."""
+    if start is None:
+        start = (end[0] + 0.5, end[1] + 0.3, end[2] - 3.6)
+    verts, faces = [], []
+    for k in range(9):
+        o = len(verts)
+        verts.extend((_OCT_V * 0.022 * (1.0 - 0.09 * k)).tolist())
+        verts[o:o + 6] = [(x, y, z - 0.07 * k) for x, y, z in verts[o:o + 6]]
+        faces.extend([tuple(o + a for a in f) for f in _OCT_F])
+    me = bpy.data.meshes.new(name + "_Mesh")
+    me.from_pydata(verts, [], faces)
+    me.update()
+    obj = bpy.data.objects.new(name, me)
+    col.objects.link(obj)
+    obj.visible_shadow = False
+    mat = bpy.data.materials.new(name + "_Mat")
+    nt = get_mat_tree(mat)
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    em = nt.nodes.new('ShaderNodeEmission')
+    em.inputs['Color'].default_value = (color[0], color[1], color[2], 1.0)
+    em.inputs['Strength'].default_value = 9.0
+    nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
+    obj.data.materials.append(mat)
+    T = timing.T
+    f_a = f_burst - flight
+    set_key_interp('LINEAR')
+    for fr, loc in ((f_a, start), (f_burst - 1, end)):
+        obj.location = loc
+        obj.keyframe_insert("location", frame=T(fr))
+        rec_interp_path(obj, "location", T(fr))
+    for fr, sc in ((f_a - 1, 0.0001), (f_a, 1.0), (f_burst - 1, 1.0), (f_burst, 0.0001)):
+        obj.scale = (sc, sc, sc)
+        obj.keyframe_insert("scale", frame=T(fr))
+    set_key_interp('BEZIER')
+    return obj
+
+
+def fw_show(col, rng, k, t, kind, center, I, big=False, rad_cap=None):
+    """One firework 'recipe' at story frame t.  I = intensity 0..1 (grows toward the finale): radius, spark count, brightness."""
+    cx, cy, cz = center
+    pal = FW_COLORS
+    c1 = pal[int(rng.integers(len(pal)))]
+    c2 = pal[int(rng.integers(len(pal)))]
+    while c2 == c1:
+        c2 = pal[int(rng.integers(len(pal)))]
+    rad = rng.uniform(1.0, 1.55) * (1.0 + 0.55 * I) * (1.25 if big else 1.0)
+    if rad_cap:
+        rad = min(rad, rad_cap)
+    nn = int(rng.uniform(110, 150) * (1.0 + 0.55 * I) * (1.2 if big else 1.0))
+    pk = 14.0 + 12.0 * I
+    sp = 0.020 * (1.0 + 0.45 * I) * max(0.8, rad / 1.3)
+    life = int(rng.uniform(80, 100))
+    fl = (0.9 + 0.9 * I) * (1.3 if big else 1.0) if k % 2 == 0 else 0.0
+    nm = f"FW_{k}"
+    sd = int(rng.integers(1, 10 ** 6))
+    if kind != "fountain":
+        fw_rocket(col, f"{nm}_Rocket", center, t, color=(1.0, 0.85, 0.55))
+    if kind == "peony":
+        fw_burst(col, nm, center, t, c1, "sphere", rad, nn, sd, life, sp, 0, 0.42, pk, flash=fl)
+        fw_burst(col, nm + "b", center, t + 3, c2, "sphere", rad * 0.55, int(nn * 0.55), sd + 1, int(life * 0.85), sp * 0.9, 0, 0.35, pk, flash=0)
+    elif kind == "chrysanthemum":
+        fw_burst(col, nm, center, t, c1, "sphere", rad, nn, sd, int(life * 1.1), sp, 2, 0.5, pk, color2=c2, flash=fl)
+    elif kind == "ring":
+        fw_burst(col, nm, center, t, c1, "ring", rad, nn, sd, life, sp * 1.15, 1, 0.38, pk, flash=fl, tilt=rng.uniform(-0.4, 0.4), roll=rng.uniform(-0.6, 0.6))
+    elif kind == "double_ring":
+        fw_burst(col, nm, center, t, c1, "ring", rad, nn, sd, life, sp, 1, 0.38, pk, flash=fl, roll=0.5)
+        fw_burst(col, nm + "b", center, t + 4, c2, "ring", rad * 0.7, int(nn * 0.7), sd + 1, life, sp, 1, 0.38, pk, flash=0, roll=-0.5)
+    elif kind == "willow":
+        fw_burst(col, nm, center, t, (1.0, 0.72, 0.22), "sphere", rad * 1.1, int(nn * 1.15), sd, int(life * 1.4), sp * 0.9, 2, 1.1, pk * 0.8, flash=fl)
+    elif kind == "heart":
+        fw_burst(col, nm, center, t, (1.0, 0.28, 0.45), "heart", rad * 1.1, nn, sd, life, sp * 1.2, 1, 0.3, pk, flash=fl)
+    elif kind == "butterfly":
+        fw_burst(col, nm, center, t, c1, "butterfly", rad * 1.15, int(nn * 1.3), sd, life, sp * 1.1, 1, 0.3, pk, color2=c2, flash=fl)
+    elif kind == "saturn":
+        fw_burst(col, nm, center, t, c1, "sphere", rad * 0.8, int(nn * 0.9), sd, life, sp, 0, 0.4, pk, flash=fl)
+        fw_burst(col, nm + "r", center, t + 2, c2, "ring", rad * 1.35, nn, sd + 1, life, sp * 1.1, 1, 0.3, pk, flash=0, tilt=0.0, roll=rng.uniform(0.25, 0.55))
+    elif kind == "star":
+        fw_burst(col, nm, center, t, (1.0, 0.85, 0.3), "star", rad, int(nn * 1.2), sd, life, sp * 1.2, 1, 0.3, pk, flash=fl)
+        fw_burst(col, nm + "c", center, t + 5, (1.0, 1.0, 0.95), "sphere", rad * 0.35, 40, sd + 1, int(life * 0.6), sp, 0, 0.2, pk * 0.8, strobe=True)
+    elif kind == "spiral":
+        fw_burst(col, nm, center, t, c1, "spiral", rad, int(nn * 1.2), sd, life, sp * 1.1, 1, 0.3, pk, flash=fl, color2=c2)
+    elif kind == "palm":
+        fw_burst(col, nm, center, t, (1.0, 0.75, 0.28), "palm", rad * 1.15, int(nn * 1.3), sd, int(life * 1.3), sp * 1.1, 2, 0.95, pk, flash=fl)
+    elif kind == "crackle":
+        fw_burst(col, nm, center, t, (1.0, 0.95, 0.80), "sphere", rad, nn, sd, life, sp * 0.9, 0, 0.5, pk, strobe=True, flash=fl)
+        fw_burst(col, nm + "b", center, t + 2, c1, "sphere", rad * 0.5, int(nn * 0.5), sd + 1, int(life * 0.8), sp, 0, 0.35, pk, flash=0)
+    elif kind == "cluster":
+        # 8 heavy comets fly out, each ends in its own small burst
+        fw_burst(col, nm, center, t, c1, "palm", rad * 0.9, 9 * 9, sd, 34, sp * 1.3, 2, 0.15, pk, flash=fl)
+        for j in range(8):
+            d = _fib_sphere(8)[j] * rad * 0.8
+            cc = (cx + d[0], cy + d[1], cz + d[2] - 0.15)
+            fw_burst(col, f"{nm}s{j}", cc, t + 24 + (j % 3), c2 if j % 2 else c1, "sphere", rad * 0.42, 46, sd + 10 + j, int(life * 0.7), sp * 0.9, 0, 0.5, pk, flash=0)
+    elif kind == "fountain":
+        fw_burst(col, nm, center, t, (1.0, 0.72, 0.28), "fountain", rad * 0.85, int(nn * 1.2), sd, 70, sp, 1, 1.5, pk * 0.8, flash=0)
+        fw_burst(col, nm + "b", center, t + 10, (1.0, 0.95, 0.8), "fountain", rad * 0.65, int(nn * 0.8), sd + 1, 60, sp, 0, 1.3, pk * 0.8, flash=fl)
+    timing.add_event("firework", t, dur=60)
+
+
+def dusk_to_night(world, f0=940, f1=1110, cam_to=0.30, light_to=0.26):
+    """The sky (and the light it casts) darkens from dusk to night just before the fireworks, so the bursts read against it."""
+    bgs = sorted((n for n in world.node_tree.nodes if n.bl_idname == 'ShaderNodeBackground'), key=lambda n: n.inputs['Strength'].default_value)
+    light_bg, cam_bg = bgs[0], bgs[-1]
+    set_key_interp('BEZIER')
+    for bg, v1 in ((cam_bg, cam_to), (light_bg, light_to)):
+        sock = bg.inputs['Strength']
+        v0 = sock.default_value
+        for fr, v in ((1, v0), (f0, v0), (f1, v1)):
+            sock.default_value = v
+            sock.keyframe_insert("default_value", frame=timing.T(fr))
+
+
 def build_scene_06(hero_lib):
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
     world = build_sky_world("World_Xmas_Dusk", horizon_srgb=(0.50, 0.28, 0.36), zenith_srgb=(0.04, 0.06, 0.20), strength=0.55,
                             sun_tint_srgb=(1.0, 0.7, 0.5))
     configure_scene_base(scene, fps=24, frame_start=1, frame_end=total, motion_blur=True, world=world, fog_density=0.0)
+    dusk_to_night(world)
     first, last = story_range()
     rng = random.Random(606)
     col_env = make_collection("01_Environment", scene.collection)
@@ -334,19 +920,27 @@ def build_scene_06(hero_lib):
     sun_obj = bpy.data.objects.new("S06_Moon", sun_data)
     sun_obj.rotation_euler = (math.radians(52.0), math.radians(8.0), math.radians(-30.0))
     col_cams.objects.link(sun_obj)
-    create_falling_snow_system(col_fx, "S06_Snow", seed=66, fall_speed=0.14, wind=(0.02, 0.0, 0.0), flake_radius=0.0014, density=0.6)
+    snow = create_falling_snow_system(col_fx, "S06_Snow", seed=66, fall_speed=0.14, wind=(0.02, 0.0, 0.0), flake_radius=0.0014, density=0.6)
+    # no snow under the veranda roof (roof footprint x -0.05..2.85, y -1.2..0.9, eaves ~0.62 high); the background snow stays
+    shelter_snow(snow, (-0.02, -1.18, -6.0), (2.82, 0.95, 0.85))
     tx, ty = TABLE
     tz = DZ + 0.056
-    for nm, loc in (("S06_Mug_Pigeon_Steam", (tx - 0.040, ty - 0.012, tz + 0.060)), ("S06_Mug_Capy_Steam", (tx + 0.042, ty - 0.012, tz + 0.060))):
-        create_steam_volume_box(col_fx, nm, loc, (0.09, 0.09, 0.16), density=22.0, rise_speed=0.14)
-        create_steam_volume_box(col_fx, nm + "_2", (loc[0], loc[1], loc[2] + 0.07), (0.14, 0.14, 0.16), density=12.0, rise_speed=0.10)
+    for i, (nm, mx) in enumerate((("S06_Mug_Pigeon_Steam", tx - 0.040), ("S06_Mug_Capy_Steam", tx + 0.042))):
+        build_mug_steam(col_fx, nm, (mx, ty - 0.012, tz + 0.045), width=0.09, height=0.125, density=62.0, seed=i + 1)
     # bonfire bowl + cat on the veranda for life
     build_fire_bowl(col_env, "S06_Fire_Bowl", (2.35, 0.40, DZ), scale=1.1)
     add_point_glow(col_cams, "S06_Fire_Light", (2.35, 0.40, DZ + 0.06), 1.6, (1.0, 0.55, 0.22), 0.02, flicker=0.35, seed=5)
     build_cat(col_env, "S06_Cat", (0.50, -0.72, DZ + 0.01), rot=math.radians(60), scale=0.8)
     for i in range(5):
         b = build_flying_bird(col_life, f"S06_Bird{i}", srgb=(0.2, 0.2, 0.28), scale=2.2)
-        fly_bird(b, [(first + 40 * i, (-3.0, -3.0 + 0.5 * i, 1.8)), (900 + 30 * i, (1.5, -5.0, 2.6)), (1900 + 30 * i, (5.0, -6.0, 3.6))], flap_hz=5.5 + 0.3 * i)
+        side = -1.0 if i % 2 else 1.0
+        # they circle over the town, then (during the sky show, frames ~1560-1750) fly off far out of frame left / right, so
+        # nothing is left in the corner of the frame when the greeting appears at 1830
+        fly_bird(b, [(first + 40 * i, (-3.0, -3.0 + 0.5 * i, 1.8)), (900 + 30 * i, (1.5, -5.0, 2.6)),
+                     (1560 + 15 * i, (1.5 + side * 2.0, -6.0 - 0.4 * i, 3.0 + 0.2 * i)),
+                     (1700 + 12 * i, (1.5 + side * 26.0, -12.0 - 2.0 * i, 8.0 + 1.5 * i))], flap_hz=5.5 + 0.3 * i)
+
+    build_sky_lanterns(col_life, random.Random(2027), first, last)
 
     # ------------------------------------------------------------------ heroes
     rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S06", location=(-4.4, STREET_Y + 0.12, 0.0), rot_z=math.pi / 2)
@@ -466,21 +1060,52 @@ def build_scene_06(hero_lib):
     add_point_glow(col_env, "Cafe_Counter_Glow", (CX, CY - 0.05, DZ + 0.3), 1.6, (1.0, 0.72, 0.40), 0.04)
 
     # ------------------------------------------------------------------ fireworks
-    colors = [(1.0, 0.25, 0.2), (1.0, 0.75, 0.2), (0.3, 0.8, 1.0), (0.45, 1.0, 0.45), (1.0, 0.4, 0.8), (0.8, 0.55, 1.0), (1.0, 1.0, 0.9)]
-    kinds = ["sphere", "ring", "willow", "sphere", "heart", "sphere", "ring"]
-    t = 1010
+    # a long show that grows: opening salvos (1010+), a build-up with simultaneous pairs (1560+) and a dense finale (1760-1990)
+    # with big multi-layer bursts and three grand salvos (1826 / 1905 / 1962).  Variety: see FW_KINDS / fw_show.
+    frng = np.random.default_rng(66)
+    deck = []
+
+    def draw_kind():
+        if not deck:
+            deck.extend(frng.permutation(FW_KINDS).tolist())
+        return deck.pop()
+
+    def pick_center(kind, I, t_=0):
+        cy = float(frng.uniform(-15.0, -9.0))
+        dist = -cy + 0.5
+        cx = 1.0 + float(frng.uniform(-0.75, 0.75)) * dist * 0.85
+        cz = float(frng.uniform(2.4, 4.8 + 2.0 * I))
+        if t_ >= 1770 and kind != "fountain":
+            # the greeting is on screen from 1830: keep the bursts out of the frame area behind the text - low band under it or far to the sides
+            if frng.random() < 0.55:
+                cz = float(frng.uniform(0.4, 2.9))
+            else:
+                side = 1.0 if frng.random() < 0.5 else -1.0
+                cx = 1.5 + side * (0.62 * (-cy + 2.0) + float(frng.uniform(1.5, 3.0)))
+                cz = float(frng.uniform(2.0, 6.5))
+        if kind == "fountain":                       # ground fountains from the town roofs
+            cz = float(frng.uniform(-1.7, -1.0))
+        return (cx, cy, cz)
+
     n_fw = 0
-    while t < last - 20:
-        k = n_fw
-        cx = rng.uniform(-6.5, 6.5)
-        cy = rng.uniform(-14.0, -9.0)
-        cz = rng.uniform(2.2, 4.8)
-        col = colors[k % len(colors)]
-        create_firework_burst(col_fx, f"FW_{k}", (cx, cy, cz), t, col, radius=rng.uniform(0.9, 1.6), kind=kinds[(k * 3) % len(kinds)],
-                              n=120, seed=k + 1, life=90, flash=(k % 2 == 0))
-        timing.add_event("firework", t, dur=60)
+    t = 1012
+    while t < last - 12:
+        I = float(np.clip((t - 1500) / 490.0, 0.0, 1.0))
+        kind = draw_kind()
+        fw_show(col_fx, frng, n_fw, t, kind, pick_center(kind, I, t), I, big=(I > 0.55 and n_fw % 3 == 0), rad_cap=(2.1 if t >= 1770 else None))
         n_fw += 1
-        t += int(rng.uniform(18, 44)) if t < 1760 else int(rng.uniform(8, 16))
+        if t >= 1560 and frng.random() < (0.45 + 0.4 * I):          # a second burst almost together with the first
+            kind2 = draw_kind()
+            fw_show(col_fx, frng, n_fw, t + int(frng.integers(2, 7)), kind2, pick_center(kind2, I, t), I, big=(I > 0.55), rad_cap=(2.1 if t >= 1770 else None))
+            n_fw += 1
+        gap = frng.uniform(24, 46) if t < 1560 else (frng.uniform(14, 28) if t < 1760 else frng.uniform(5, 12))
+        t += max(4, int(gap))
+    for ts in (1826, 1905, 1962):                                   # grand salvos: 9 big bursts around / under the greeting
+        for j in range(9):
+            kind = draw_kind()
+            ctr = pick_center(kind, 1.0, 1800)
+            fw_show(col_fx, frng, n_fw, ts + int(frng.integers(0, 14)), kind, ctr, 1.0, big=True, rad_cap=2.1)
+            n_fw += 1
     print(f"[S06] fireworks: {n_fw}")
 
     # ------------------------------------------------------------------ the greeting
@@ -530,12 +1155,16 @@ def build_scene_06(hero_lib):
     set_key_interp('BEZIER')
     for fr, sc in ((first, 0.0001), (F_T - 1, 0.0001), (F_T + 36, 1.15), (F_T + 60, 1.0), (last, 1.04)):
         kf_obj(txt, fr, scale=(sc * 1.35,) * 3 if sc > 0.01 else (0.0001,) * 3)
-    for fr, v in ((F_T - 1, 0.0), (F_T + 40, 6.0), (F_T + 90, 2.5), (last, 3.5)):
+    for fr, v in ((F_T - 1, 0.0), (F_T + 40, 9.0), (F_T + 90, 5.0), (last, 6.0)):
         em.inputs['Strength'].default_value = v
         em.inputs['Strength'].keyframe_insert("default_value", frame=timing.T(fr))
     add_point_glow(col_cams, "Greeting_Glow", (1.5, -6.0, 4.6), 600.0, (1.0, 0.75, 0.35), 0.3)
+    # gold sprays around the greeting, renewed every ~1.2 s until the end
     for k, (ox, oz) in enumerate(((-2.4, 0.4), (2.4, 0.5), (0.0, 1.0), (-1.4, -0.7), (1.4, -0.7))):
-        create_firework_burst(col_fx, f"FWT_{k}", (1.5 + ox, -7.2, 4.6 + oz), F_T + 4 + k * 9, (1.0, 0.8, 0.35), radius=0.8, kind="willow", n=90, seed=200 + k, life=100, flash=False)
+        fw_burst(col_fx, f"FWT_{k}", (1.5 + ox, -7.2, 4.6 + oz), F_T + 4 + k * 9, (1.0, 0.8, 0.35), "sphere", 0.9, 110, 200 + k, 100, 0.03, 1, 0.9, 20.0, flash=0)
+    for k in range(7):
+        ox, oz = ((-2.8, 0.1), (2.8, 0.2), (-1.6, 1.0), (1.7, 1.0), (0.0, -1.0), (-3.2, -0.8), (3.2, -0.7))[k]
+        fw_burst(col_fx, f"FWT2_{k}", (1.5 + ox, -7.3, 4.6 + oz), F_T + 70 + k * 14, (1.0, 0.85, 0.45) if k % 2 else (1.0, 0.6, 0.25), "sphere", 1.0, 120, 300 + k, 90, 0.03, 2, 1.0, 22.0, flash=0)
     timing.add_event("bells", F_T, dur=min(200, last - F_T))
     timing.add_event("firecracker", 1760, dur=last - 1760)
     timing.add_event("crowd_aah", F_T, dur=150)
