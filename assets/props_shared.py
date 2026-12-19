@@ -53,8 +53,27 @@ _FONT_5X7 = {
     ' ': ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
 }
 
+_FONT_EXTRA = {
+    'Z': ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    'J': ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+    'Q': ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    'V': ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    '0': ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    '1': ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    '2': ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+    '3': ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    '4': ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    '5': ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    '6': ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+    '7': ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    '8': ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    '9': ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+    '/': ["00001", "00001", "00010", "00100", "01000", "10000", "10000"],
+    ':': ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
+}
 
-def _draw_text_centered(img, text, cy_norm, scale_px, color_rgb):
+
+def _draw_text_centered(img, text, cy_norm, scale_px, color_rgb, font=None):
     H, W, _ = img.shape
     txt = text.upper()
     char_w = 6 * scale_px
@@ -64,7 +83,7 @@ def _draw_text_centered(img, text, cy_norm, scale_px, color_rgb):
     col = np.array(color_rgb, dtype=np.float32)
 
     for idx, ch in enumerate(txt):
-        glyph = _FONT_5X7.get(ch, _FONT_5X7[' '])
+        glyph = (font or _FONT_5X7).get(ch, _FONT_5X7[' '])
         gx = x0 + idx * char_w
         for row_i, row_str in enumerate(glyph):
             py = y0 + (6 - row_i) * scale_px  # image Y=0 is bottom in Blender
@@ -195,7 +214,7 @@ def paint_ski_billboard_texture():
     return make_packed_image("Tex_Ski_Billboard", img, colorspace='sRGB')
 
 
-def paint_sign_texture(name, bg_srgb, fg_srgb, lines, scale_px=5):
+def paint_sign_texture(name, bg_srgb, fg_srgb, lines, scale_px=5, extra=False):
     if name in bpy.data.images:
         return bpy.data.images[name]
     W, H = 512, 256
@@ -204,7 +223,7 @@ def paint_sign_texture(name, bg_srgb, fg_srgb, lines, scale_px=5):
     n = len(lines)
     for idx, line in enumerate(lines):
         cy = (idx + 0.5) / n
-        _draw_text_centered(img, line, 1.0 - cy, scale_px, fg_srgb)
+        _draw_text_centered(img, line, 1.0 - cy, scale_px, fg_srgb, font=(dict(_FONT_5X7, **_FONT_EXTRA) if extra else None))
     return make_packed_image(name, img, colorspace='sRGB')
 
 
@@ -238,7 +257,7 @@ def build_billboard(collection, location, rot_z=0.0):
     # Front UV-mapped poster plane facing -Y (completely clear of posts!)
     w, h = 0.18, 0.225
     zc = 0.53
-    y_p = -0.004
+    y_p = -0.012
     v0 = bm.verts.new((-w, y_p, zc - h))
     v1 = bm.verts.new(( w, y_p, zc - h))
     v2 = bm.verts.new(( w, y_p, zc + h))
@@ -608,9 +627,9 @@ def build_pine_tree(collection, name, location, height=0.36, snow_covered=True):
             for f in v.link_faces:
                 f.material_index = 1
         if snow_covered:
-            ret_s = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=10, radius1=r_b * 0.85, radius2=0.005, depth=h_c * 0.58)
+            ret_s = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=10, radius1=r_b * 0.85, radius2=0.005, depth=h_c * 0.56)
             for v in ret_s["verts"]:
-                v.co += Vector((0.0, 0.0, z_bot + h_c * 0.70))
+                v.co += Vector((0.0, 0.0, z_bot + h_c * 0.69))
                 for f in v.link_faces:
                     f.material_index = 2
 
@@ -713,15 +732,14 @@ def build_chairlift_seat(collection, name_prefix="Chairlift", location=(0.0, 0.0
     for m in (mat_metal, mat_wood, mat_red):
         seat_obj.data.materials.append(m)
 
-    # Hinged safety bar (pivot at (0, 0.04, 0.09), rotates around X)
     bm_b = bmesh.new()
-    _box_to_bm(bm_b, (-0.080, -0.052, -0.025), (0.008, 0.105, 0.008), mat_idx=0)
-    _box_to_bm(bm_b, (0.080, -0.052, -0.025), (0.008, 0.105, 0.008), mat_idx=0)
-    _box_to_bm(bm_b, (0.0, -0.102, -0.025), (0.168, 0.010, 0.010), mat_idx=0)
+    _box_to_bm(bm_b, (-0.080, -0.052, 0.0), (0.008, 0.105, 0.008), mat_idx=0)
+    _box_to_bm(bm_b, (0.080, -0.052, 0.0), (0.008, 0.105, 0.008), mat_idx=0)
+    _box_to_bm(bm_b, (0.0, -0.102, 0.0), (0.168, 0.010, 0.010), mat_idx=0)
     bar_obj, _ = finalize_mesh(bm_b, name_prefix + "_Bar_Mesh", name_prefix + "_SafetyBar", collection, smooth=False)
     bm_b.free()
     bar_obj.parent = root
-    bar_obj.location = (0.0, 0.042, 0.088)
+    bar_obj.location = (0.0, 0.042, 0.063)
     bar_obj.data.materials.append(mat_metal)
 
     return root, bar_obj

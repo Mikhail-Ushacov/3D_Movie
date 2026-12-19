@@ -21,7 +21,8 @@ from core.materials import get_snow_material, get_wood_material, get_matte_mater
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
 from core.camera import add_shot
 from core.choreo import Actor
-from core.fx import create_falling_snow_system, create_steam_volume_box, create_sled_spray_plumes
+from core.fx import create_falling_snow_system, create_steam_volume_box, create_snow_spray
+from core.trails import build_snow_track
 from core.terrain import GroundSampler, heightfield, fbm, snow_drift
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
@@ -31,7 +32,7 @@ from assets.props_extra import (
 )
 from assets.props_winter import (
     build_chalet, build_wooden_sled, build_xmas_tree, build_light_string, build_tinsel, build_trail_sign,
-    build_gondola_cabin, animate_gondola_doors,
+    build_gondola_cabin, animate_gondola_doors, build_lift_tower,
 )
 from assets.people import random_person
 from assets.riders import animate_rider, RiderPath, make_speed_fn, sample_path, _at
@@ -45,7 +46,11 @@ TRACK = [(0.0, -0.7), (0.0, -3.0), (0.6, -5.5), (2.0, -8.0), (2.8, -10.5), (1.6,
 _PATH, _CUM = sample_path(TRACK, step=0.03)
 TRACK_L = _CUM[-1]
 KICK_S = (10.5, 21.0, 31.0)               # arc-length of the kicker lips
-KICK_H = (0.10, 0.12, 0.17)
+KICK_LA = (1.3, 1.2, 1.6)
+KICK_TAN = (0.17, 0.42, 0.60)
+KICK_TANL = (0.50, 0.55, 0.62)
+
+
 PROFILE = [(12.0, TOP_Z), (-1.0, TOP_Z), (-3.5, 5.7), (-8.0, 4.7), (-12.0, 4.0), (-16.0, 3.1), (-21.0, 2.2), (-25.0, 1.5), (-29.0, 0.95),
            (-34.0, 0.35), (-40.0, 0.0), (-60.0, 0.0)]
 PADS = [(-2.1, 0.5, 1.1, 0.9), (-1.0, 3.5, 0.6, 0.6), (1.8, 1.8, 0.7, 0.6), (-3.2, -1.2, 0.6, 0.5),
@@ -63,8 +68,21 @@ def _profile_z(y):
     return np.interp(y, yy, zz)
 
 
+def _hill_slope(y):
+    return float((_profile_z(y + 0.6) - _profile_z(y - 0.6)) / 1.2)
+
+
+_KY = [float(_at(_PATH, _CUM, s_)[0].y) for s_ in KICK_S]
+KICK_H = tuple(la * (_hill_slope(y) + tn) / 1.7 for la, tn, y in zip(KICK_LA, KICK_TAN, _KY))
+KICK_LD = tuple(1.8 * hk / max(0.12, tl - _hill_slope(y)) for hk, tl, y in zip(KICK_H, KICK_TANL, _KY))
+
+
 def _kicker_y():
     return [float(_at(_PATH, _CUM, s)[0].y) for s in KICK_S]
+
+
+STATION_X = 2.35
+GONDOLA_X = 5.5
 
 
 def terrain_factory(nx, ny):
@@ -89,23 +107,48 @@ def terrain_factory(nx, ny):
         hills = 6.0 * np.clip((d - 2.4) / 7.0, 0, 1) ** 1.4 * (0.5 + 0.5 * rn)
         outer = 9.0 * np.clip((np.abs(X) - 9.0) / 5.0, 0, 1) ** 1.5
         front = 6.0 * np.clip((-Y - 47.0) / 8.0, 0, 1) ** 1.5 * (0.5 + 0.5 * rn)
-        Z = Z + berm + hills + outer + front + 0.02 * bump * np.clip((d - 0.8) / 0.8, 0, 1)
-        for yk, hk in zip(kys, KICK_H):
+        rq = np.hypot((X - 0.6) / 1.2, (Y - 1.2) / 2.2)
+        cq = np.clip((rq - 0.6) / 0.4, 0, 1)
+        calm = cq * cq * (3 - 2 * cq)
+        Z = Z + berm + hills + outer + front + 0.02 * bump * np.clip((d - 0.8) / 0.8, 0, 1) * calm
+        for yk, hk, la, ld in zip(kys, KICK_H, KICK_LA, KICK_LD):
             t = Y - yk
-            ramp = np.where(t >= 0, np.clip(1 - t / 1.1, 0, 1) ** 1.6, np.clip(1 + t / 0.30, 0, 1) ** 2.0)
-            Z = Z + hk * ramp * np.exp(-(d / 0.9) ** 2)
+            ramp = np.where(t >= 0, np.clip(1 - t / la, 0, 1) ** 1.7, np.clip(1 + t / ld, 0, 1) ** 1.8)
+            Z = Z + hk * ramp * np.exp(-(d / 1.05) ** 4)
+            env = np.where(t >= 0, np.clip(1 - t / (la + 0.3), 0, 1), np.clip(1 + t / (ld + 0.3), 0, 1))
+            env = env * env * (3 - 2 * env)
+            Z = Z + (0.42 * hk + 0.03) * env * np.exp(-((d - 1.0) / 0.20) ** 2)
         for (px, py, rx, ry) in PADS:
             dd = np.sqrt(((X - px) / rx) ** 2 + ((Y - py) / ry) ** 2)
             w = 1.0 - np.clip((dd - 1.0) / 0.7, 0, 1)
             w = w * w * (3 - 2 * w)
             Z = Z * (1 - w) + float(_profile_z(py)) * w
+        Xc = GONDOLA_X
+        rowZ = np.array([np.interp(Xc, X[r], Z[r]) for r in range(Z.shape[0])])
+        kw = 41
+        zl = np.convolve(np.pad(rowZ, kw // 2, mode='edge'), np.ones(kw) / kw, mode='valid')
+        wc = 1.0 - np.clip((np.abs(X - Xc) - 1.1) / 0.6, 0, 1)
+        wc = wc * wc * (3 - 2 * wc)
+        wy = np.clip((Y + 39.0) / 1.0, 0, 1) * np.clip((-Y - 28.0) / 2.0, 0, 1) * np.clip((44.0 + Y) / 2.0, 0, 1)
+        wl_ = wc * wy
+        Z = Z * (1 - wl_) + zl[:, None] * wl_
+        dxr = np.maximum(np.abs(X - 4.2) - 0.75, 0.0)
+        dyr = np.maximum(np.abs(Y + 41.3) - 1.0, 0.0)
+        wp = 1.0 - np.clip(np.hypot(dxr, dyr) / 0.35, 0, 1)
+        wp = wp * wp * (3 - 2 * wp)
+        Z = Z * (1 - wp) + 0.5 * wp
         return Z
     return fn
 
 
 def build_terrain(col):
-    nx, ny = 170, 380
+    nx, ny = 200, 900
     return heightfield(col, "Run_Slope", -13.0, 13.0, -55.0, 12.0, nx, ny, terrain_factory(nx, ny), material=get_snow_material())
+
+
+def rest_z(obj, rot):
+    R = Euler(tuple(rot), 'XYZ').to_matrix()
+    return 0.0008 - min((R @ v.co).z for v in obj.data.vertices)
 
 
 def build_shop(col, ground):
@@ -117,8 +160,8 @@ def build_shop(col, ground):
     for k in range(6):
         y = 0.0 + k * 0.22 + (0.0 if k < 3 else 0.28)
         s = build_wooden_sled(col, f"Shop_Sled_{k}", scale=1.0, rope=False)
-        s.location = (-1.42, y, zat(-1.42, y))
         s.rotation_euler = (-1.30, 0.0, -math.pi / 2)
+        s.location = (-1.42, y, zat(-1.42, y) + rest_z(s, s.rotation_euler))
         rack.append(s)
     for k, c in enumerate(((0.85, 0.12, 0.10), (0.15, 0.45, 0.85), (0.9, 0.7, 0.1))):
         pass
@@ -136,6 +179,85 @@ def build_shop(col, ground):
     return rack
 
 
+def _patch_material(name, rgb, soft=True, rough=0.9):
+    from core.compat import srgb_to_linear
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    bsdf.inputs['Base Color'].default_value = srgb_to_linear(rgb)
+    bsdf.inputs['Roughness'].default_value = rough
+    if not soft:
+        nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+        return mat
+    mix = nt.nodes.new('ShaderNodeMixShader')
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    uv = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    pp = nt.nodes.new('ShaderNodeMath'); pp.operation = 'PINGPONG'; pp.inputs[1].default_value = 0.5
+    mu = nt.nodes.new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; mu.inputs[1].default_value = 2.0; mu.use_clamp = True
+    ppx = nt.nodes.new('ShaderNodeMath'); ppx.operation = 'PINGPONG'; ppx.inputs[1].default_value = 0.5
+    mux = nt.nodes.new('ShaderNodeMath'); mux.operation = 'MULTIPLY'; mux.inputs[1].default_value = 4.0; mux.use_clamp = True
+    mn = nt.nodes.new('ShaderNodeMath'); mn.operation = 'MINIMUM'
+    sm1 = nt.nodes.new('ShaderNodeMapRange'); sm1.interpolation_type = 'SMOOTHSTEP'
+    nt.links.new(uv.outputs['UV'], sep.inputs['Vector'])
+    nt.links.new(sep.outputs['Y'], pp.inputs[0])
+    nt.links.new(pp.outputs['Value'], mu.inputs[0])
+    nt.links.new(sep.outputs['X'], ppx.inputs[0])
+    nt.links.new(ppx.outputs['Value'], mux.inputs[0])
+    nt.links.new(mu.outputs['Value'], mn.inputs[0])
+    nt.links.new(mux.outputs['Value'], mn.inputs[1])
+    nt.links.new(mn.outputs['Value'], sm1.inputs['Value'])
+    nt.links.new(sm1.outputs['Result'], mix.inputs['Fac'])
+    nt.links.new(tr.outputs['BSDF'], mix.inputs[1])
+    nt.links.new(bsdf.outputs['BSDF'], mix.inputs[2])
+    nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
+    try:
+        mat.surface_render_method = 'DITHERED'
+    except Exception:
+        pass
+    return mat
+
+
+def build_kicker_marks(col, ground):
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.verify()
+    for k, (sk, la, ld) in enumerate(zip(KICK_S, KICK_LA, KICK_LD)):
+        half = (0.62, 0.72, 0.85)[k]
+        def strip(s0, s1, h, mat, lift, rows=4, uv_soft=True):
+            n = max(2, int(abs(s1 - s0) / 0.06))
+            prev = None
+            for i in range(n + 1):
+                sa = s0 + (s1 - s0) * i / n
+                p, d = _at(_PATH, _CUM, float(sa))
+                rgt = Vector((d.y, -d.x, 0.0))
+                row = []
+                for j in range(rows + 1):
+                    x = -h + 2 * h * j / rows
+                    q = p + rgt * x
+                    row.append(bm.verts.new((q.x, q.y, ground.z(q.x, q.y) + lift)))
+                if prev:
+                    for j in range(rows):
+                        f = bm.faces.new([prev[j], prev[j + 1], row[j + 1], row[j]])
+                        f.material_index = mat
+                        for li, uvv in zip(f.loops, (((i - 1) / n, j / rows), ((i - 1) / n, (j + 1) / rows), (i / n, (j + 1) / rows), (i / n, j / rows))):
+                            li[uvl].uv = uvv
+                prev = row
+        strip(sk - ld - 0.4, sk + la + 0.5, half * 1.15, 0, 0.0006, rows=10)
+    me = bpy.data.meshes.new("Kicker_Marks_Mesh")
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new("Kicker_Marks", me)
+    col.objects.link(obj)
+    me.materials.append(_patch_material("Mat_Kicker_Pack", (0.55, 0.70, 0.95)))
+    me.materials.append(_patch_material("Mat_Kicker_Lip", (0.95, 0.42, 0.06), soft=False, rough=0.6))
+    me.materials.append(get_snow_material())
+    obj.visible_shadow = False
+    return obj
+
+
 def build_flags_and_trees(col, ground, rng):
     # trail flags on both sides every ~1.4 BU
     for i, s in enumerate(np.arange(2.0, TRACK_L - 1.0, 1.4)):
@@ -144,6 +266,13 @@ def build_flags_and_trees(col, ground, rng):
         for side, srgb in ((-1, (0.9, 0.15, 0.12)), (1, (0.15, 0.3, 0.9))):
             q = p + rgt * 0.95 * side
             build_trail_flag(col, f"Run_Flag_{i}_{'L' if side < 0 else 'R'}", (q.x, q.y, ground.z(q.x, q.y)), srgb=srgb)
+    for k, (sk, la) in enumerate(zip(KICK_S, KICK_LA)):
+        for j, sa in enumerate((sk + la, sk + 0.05)):
+            p, d = _at(_PATH, _CUM, float(sa))
+            rgt = Vector((d.y, -d.x, 0.0))
+            for side in (-1, 1):
+                q = p + rgt * 1.0 * side
+                build_trail_flag(col, f"Kicker_Flag_{k}_{j}_{'L' if side < 0 else 'R'}", (q.x, q.y, ground.z(q.x, q.y)), srgb=(1.0, 0.45, 0.05), h=0.17)
     masters = [build_pine_tree(col, f"S4Pine_Master_{i}", (0, 0, -80), height=1.0, snow_covered=True) for i in range(6)]
     pts = [(p.x, p.y) for p in _PATH[::10]]
     placed = []
@@ -179,15 +308,68 @@ def build_flags_and_trees(col, ground, rng):
 
 
 def build_valley_village(col, ground, rng):
+    trees = [(o.location.x, o.location.y) for o in col.objects if o.name.startswith("S4Pine") and o.parent is None and o.location.z > -10.0]
+    HALF = 0.70
+    FALL_MAX = 1.6
+    placed = []
+
+    def ground_fp(x, y):
+        zs = [ground.z(x - HALF + 2 * HALF * u / 4.0, y - HALF + 2 * HALF * v / 4.0, default=None) for u in range(5) for v in range(5)]
+        if any(z is None for z in zs):
+            return None
+        return min(zs), max(zs)
+
+    def ok_spot(x, y):
+        if abs(x) < (1.5 if y < -43.5 else 3.0):
+            return None
+        fz = ground_fp(x, y)
+        if fz is None or fz[1] - fz[0] > FALL_MAX:
+            return None
+        if any(math.hypot(x - tx, y - ty) < 1.1 for tx, ty in trees):
+            return None
+        if any(math.hypot(x - px, y - py) < 1.5 for px, py, _ in placed):
+            return None
+        if math.hypot(x - (STATION_X + 1.9), y + 41.3) < 2.6 or math.hypot(x - STATION_X, y + 41.3) < 2.0 or (abs(x - GONDOLA_X) < 1.1 and y > -45.0):
+            return None
+        return fz
+
+    kept = moved = skipped = 0
     for i in range(16):
         x = -7.0 + 0.9 * i + rng.uniform(-0.2, 0.2)
         for row, yy in enumerate((-44.5, -46.5)):
             y = yy + rng.uniform(-0.3, 0.3)
+            rot_draw = rng.choice((0, 180)) + rng.uniform(-8, 8)
+            w, d, h, sc = rng.uniform(0.5, 0.8), rng.uniform(0.4, 0.55), rng.uniform(0.2, 0.32), rng.uniform(1.0, 1.5)
+            mat = rng.choice(((0.40, 0.24, 0.13), (0.50, 0.30, 0.15), (0.33, 0.22, 0.16), (0.58, 0.24, 0.16)))
             if abs(x) < 1.0 and row == 0:
                 continue
-            build_chalet(col, f"Valley_{i}_{row}", (x, y, ground.z(x, y) - 0.003), rot_z=math.radians(rng.choice((0, 180)) + rng.uniform(-8, 8)),
-                         w=rng.uniform(0.5, 0.8), d=rng.uniform(0.4, 0.55), h=rng.uniform(0.2, 0.32), scale=rng.uniform(1.0, 1.5),
-                         mat_wall=rng.choice(((0.40, 0.24, 0.13), (0.50, 0.30, 0.15), (0.33, 0.22, 0.16), (0.58, 0.24, 0.16))))
+            spot, fz = None, ok_spot(x, y)
+            if fz is not None:
+                spot = (x, y, fz)
+            else:
+                best = None
+                for dx in np.arange(-3.5, 3.51, 0.25):
+                    for dy in np.arange(-3.5, 3.51, 0.25):
+                        r = math.hypot(dx, dy)
+                        if r > 3.5 or (best is not None and r >= best[0]):
+                            continue
+                        fz2 = ok_spot(x + float(dx), y + float(dy))
+                        if fz2 is not None:
+                            best = (r, x + float(dx), y + float(dy), fz2)
+                if best is not None:
+                    spot = (best[1], best[2], best[3])
+                    moved += 1
+            if spot is None:
+                skipped += 1
+                continue
+            sx, sy, (lo, hi) = spot
+            placed.append((sx, sy, lo))
+            fall = hi - lo
+            fx, fy = -math.copysign(1.0, sx), 0.35
+            build_chalet(col, f"Valley_{i}_{row}", (sx, sy, 0.5 * (lo + hi) - 0.003), rot_z=math.atan2(fx, -fy) + math.radians(rot_draw % 8 - 4),
+                         w=w, d=d, h=h, scale=sc, mat_wall=mat, fdn=0.10 + 0.5 * fall, base_mat=2)
+            kept += 1
+    print(f"[S04] valley village: {kept} houses ({moved} moved to flat ground), {skipped} dropped")
 
 
 def _frame_of_s(s_fn, s, f_lo, f_hi):
@@ -219,6 +401,7 @@ def build_scene_04(hero_lib):
     zat = lambda x, y: ground.z(x, y, default=0.0)
     rack = build_shop(col_env, ground)
     build_flags_and_trees(col_env, ground, rng)
+    build_kicker_marks(col_env, ground)
     build_valley_village(col_env, ground, rng)
     # the bank at the bottom
     end = _PATH[-1]
@@ -235,20 +418,31 @@ def build_scene_04(hero_lib):
     # ------------------------------------------------------------------ the hero sled + its run
     sled = rack[2]
     sled.name = "S04_Hero_Sled"
+    sled_low = [v.co.copy() for v in sled.data.vertices][::3]
+
+    def sit_z(x, y, rot, gf=None):
+        gf = gf or zat
+        R = Euler(tuple(rot), 'XYZ').to_matrix()
+        need = gf(x, y)
+        for cp in sled_low:
+            w = R @ cp
+            need = max(need, gf(x + w.x, y + w.y) - w.z)
+        return need + 0.0008
     for i, r in enumerate(rack):
         if i != 2:
             pass
     F_PUSH0, F_PUSH1, F_RUN_END = 600, 690, 2230
     VP = 0.010                                              # push speed, BU / frame
     drop = lambda sf: TOP_Z - float(_profile_z(float(_at(_PATH, _CUM, sf * TRACK_L)[0].y)))
-    v_rel = lambda sf: (0.55 + 1.0 * math.sqrt(max(0.0, drop(sf)) / 6.0)) * (1.0 if sf < 0.90 else 0.06 + 0.94 * ((1.0 - sf) / 0.10) ** 1.2)
+    kick_boost = lambda sf: 1.0 + 0.45 * sum(math.exp(-((sf * TRACK_L - (sk_ - 2.2)) / 1.9) ** 2) for sk_ in KICK_S)
+    v_rel = lambda sf: kick_boost(sf) * (0.55 + 1.0 * math.sqrt(max(0.0, drop(sf)) / 6.0)) * (1.0 if sf < 0.90 else 0.06 + 0.94 * ((1.0 - sf) / 0.10) ** 1.2)
     s_fn = make_speed_fn(F_PUSH0, F_RUN_END, TRACK_L, v_rel, push=(F_PUSH1, VP))
     run = RiderPath(TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn)
     airs = []
     for k, (sk, hk) in enumerate(zip(KICK_S, KICK_H)):
         fl = _frame_of_s(s_fn, sk, F_PUSH0, F_RUN_END)
-        dur = (22, 30, 40)[k]
-        airs.append({'f0': fl, 'f1': fl + dur, 'h': (0.07, 0.10, 0.18)[k], 'spin': (0.0, 1.0, 1.0)[k], 'pitch': (0.0, 0.0, -0.25)[k]})
+        dur = (26, 34, 48)[k]
+        airs.append({'f0': fl, 'f1': fl + dur, 'h': (0.08, 0.12, 0.22)[k], 'spin': 0.0, 'yaw_swing': (0.0, 0.40, 0.50)[k], 'pitch': (0.0, 0.0, -0.25)[k], 'ball': True})
     print("[S04] kicker frames:", [(a['f0'], a['f1']) for a in airs])
     poses = {}
 
@@ -257,62 +451,106 @@ def build_scene_04(hero_lib):
     rack_pos = Vector(sled.location)
     p_stand = Vector((-1.05, 0.55, 0.0))
     # --- heroes ---
-    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S04", location=(1.0, 2.2, TOP_Z), rot_z=0.0)
+    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S04", location=(0.2, 1.4, TOP_Z), rot_z=0.0)
     rig_capy, _ = hero_lib.spawn_capybara(scene, col_chars, "S04", location=(1.3, 2.4, TOP_Z), rot_z=0.0)
     rig_hat, _ = hero_lib.spawn_hat(scene, col_chars, "S04")
     rig_poncho, _ = hero_lib.spawn_poncho(scene, col_chars, "S04")
     attach_hat_to_pigeon(rig_hat, rig_pigeon, influence=1.0)
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
-    P = Actor(rig_pigeon, "pigeon", (1.0, 2.2), math.pi * 0.8, ground)
+    P = Actor(rig_pigeon, "pigeon", (0.2, 1.4), math.pi * 0.8, ground)
     C = Actor(rig_capy, "capy", (1.3, 2.4), math.pi * 0.8, ground)
     P.idle(first, 150)
     C.idle(first, 150)
-    P.walk(151, 290, [(-1.0, 0.75)])
-    C.walk(171, 300, [(-0.80, 0.30)])
-    P.idle(291, 335, yaw=P.face((rack_pos.x, rack_pos.y)))
-    C.idle(301, 480, yaw=C.face((rack_pos.x, rack_pos.y)))
+    GRAB = (rack_pos.x + 0.17, rack_pos.y)
+    P.walk(151, 318, [GRAB])
+    P.idle(319, 325, yaw=-math.pi / 2)
+    C.walk(171, 300, [(0.65, 0.55)])
+    C.idle(301, 404, yaw=C.face((-1.1, 0.5)))
     timing.add_event("steps", 151, dur=140)
-    # pull the sled out: it tips off the wall and falls flat in front of the pigeon
-    f_a, f_b = 336, 400
+    f_a, f_b = 328, 362
+    GAP = 0.21
+    flat = Vector((GRAB[0] + 0.27 - GAP, rack_pos.y, 0.0))
+    flat.z = zat(flat.x, flat.y)
     kf_obj(sled, first, loc=tuple(rack_pos), rot=(-1.30, 0, -math.pi / 2))
     kf_obj(sled, f_a, loc=tuple(rack_pos), rot=(-1.30, 0, -math.pi / 2))
-    mid = Vector((-1.22, rack_pos.y, zat(-1.22, rack_pos.y) + 0.07))
-    kf_obj(sled, f_a + 24, loc=tuple(mid), rot=(-0.55, 0, -math.pi / 4))
-    flat = Vector((-1.10, 0.62, zat(-1.10, 0.62) + 0.0))
-    kf_obj(sled, f_b, loc=tuple(flat), rot=(0.0, 0.0, 0.0))
+    sm_ = lambda x_: (lambda c_: c_ * c_ * c_ * (c_ * (6 * c_ - 15) + 10))(max(0.0, min(1.0, x_)))
+    for f in range(f_a - 8, f_b + 1, 2):
+        u = (f - f_a) / float(f_b - f_a)
+        px = GRAB[0] + 0.27 * sm_(u)
+        ph = (f - f_a) * 0.85
+        kf_obj(rig_pigeon, f, loc=(px, GRAB[1], zat(px, GRAB[1])), rot=(0.0, 0.0, -math.pi / 2))
+        if f >= f_a:
+            kf_bone(rig_pigeon, "leg.L", f, rot=(0.35 * math.sin(ph), 0.0, 0.0))
+            kf_bone(rig_pigeon, "leg.R", f, rot=(-0.35 * math.sin(ph), 0.0, 0.0))
+        if f > f_a:
+            er = sm_((u - 0.10) / 0.90)
+            rot_ = (-1.30 * (1 - er), 0.0, -math.pi / 2)
+            off = 0.17 + (GAP - 0.17) * er
+            sx_ = px - off
+            kf_obj(sled, f, loc=(sx_, GRAB[1], sit_z(sx_, GRAB[1], rot_)), rot=rot_)
     timing.add_event("land", f_b, dur=10)
-    for f in range(f_a, f_b + 1, 4):                               # pigeon tugs while the sled falls
-        sec = f / 24.0
-        kf_bone(rig_pigeon, "head", f, rot=(0.25 * math.sin((f - f_a) * 0.5), 0.0, 0.0))
-    # the pigeon takes the rope in its beak and walks the sled to the start, holding it
-    pl = [(-1.10, 0.25), (-0.85, -0.45), (-0.30, -0.85), (0.0, -1.15)]
-    F0, F1 = 405, 500
-    P.idle(f_b + 1, F0 - 1, yaw=0.0)
-    last_p = P.walk(F0, F1, pl, step_frames=2)
-    ppath, pcum = sample_path([(-1.10, 0.25)] + pl[0:] , step=0.02)
-    for f in range(F0, F1 + 1, 3):
-        u = (f - F0) / (F1 - F0)
-        pp, dd = _at(ppath, pcum, u * pcum[-1])
-        # sled trails 0.20 behind the pigeon (nose toward the pigeon)
-        back = pp - dd * 0.20
-        yaw = math.atan2(dd.x, -dd.y)
-        kf_obj(sled, f, loc=(back.x, back.y, zat(back.x, back.y)), rot=(0.0, 0.0, yaw))
+    P.pos = (GRAB[0] + 0.27, GRAB[1], 0.0)
+    P.yaw = -math.pi / 2
     launch = Vector((0.0, -0.7, zat(0.0, -0.7)))
-    kf_obj(sled, F1 + 4, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
-    kf_obj(sled, F_PUSH0, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
-    # pigeon walks round the sled to the back (hands over the rope)
+    F_PV, F0, F1 = 412, 418, 504
+    wps = [(-0.70, 0.33), (-0.42, 0.20), (-0.20, 0.05), (-0.06, -0.12), (0.0, -0.30), (0.0, -0.49)]
+    yaw_t = math.atan2(wps[0][0] - P.pos[0], -(wps[0][1] - P.pos[1]))
+    for f in range(f_b + 2, F_PV + 1, 2):
+        u = (lambda c_: c_ * c_ * c_ * (c_ * (6 * c_ - 15) + 10))((f - f_b - 2) / float(F_PV - f_b - 2))
+        kf_obj(rig_pigeon, f, loc=(P.pos[0], P.pos[1], zat(P.pos[0], P.pos[1])), rot=(0.0, 0.0, -math.pi / 2 + (yaw_t + math.pi / 2) * u))
+        kf_bone(rig_pigeon, "leg.L", f, rot=(0.0, 0.0, 0.0))
+        kf_bone(rig_pigeon, "leg.R", f, rot=(0.0, 0.0, 0.0))
+    P.yaw = yaw_t
+    last_p = P.walk(F0, F1, wps, step_frames=2)
     P.pos = (last_p[0], last_p[1], 0.0)
     P.yaw = last_p[3]
-    P.walk(F1 + 6, 560, [(-0.35, -0.75), (-0.30, -0.30), (0.0, -0.20)], step_frames=2)
-    P.idle(561, F_PUSH0 - 1, yaw=0.0)
-    # capybara walks to the sled and hops on, facing downhill
-    C.walk(481, 520, [(-0.22, -0.62)])
+    for f in range(F1 + 6, F_PUSH0 - 8, 6):
+        kf_obj(rig_pigeon, f, loc=(0.0, -0.49, zat(0.0, -0.49)), rot=(0.0, 0.0, 0.0))
+    for f in range(f_a - 26, F_PUSH1 - 4, 6):
+        k_ = sm_((f - (f_a - 26)) / 26.0) * sm_((F_PUSH1 - 4 - f) / 24.0)
+        sw = 0.02 * math.sin(f * 0.09) * k_
+        back_ = -0.20 * sm_((f - f_a + 4) / 16.0) * (1 - sm_((f - f_b) / 22.0)) + 0.14 * sm_((f - f_b) / 22.0)
+        kf_bone(rig_pigeon, "wing_upper.L", f, rot=(0.95 * k_ + sw, -0.10 * k_, 0.0))
+        kf_bone(rig_pigeon, "wing_upper.R", f, rot=(0.95 * k_ - sw, 0.10 * k_, 0.0))
+        kf_bone(rig_pigeon, "pelvis", f, rot=(back_ * k_, 0.0, 0.0))
+    from core.compat import _fcurves_of
+    fcs = {(fc.data_path, fc.array_index): fc for fc in _fcurves_of(rig_pigeon)}
+    px_, py_, pr_ = fcs[("location", 0)], fcs[("location", 1)], fcs[("rotation_euler", 2)]
+    fr_ = list(range(f_b + 2, F1 + 1, 2))
+    yaw_raw = [pr_.evaluate(f) for f in fr_]
+    yaw_s = []
+    for i in range(len(yaw_raw)):
+        lo, hi = max(0, i - 7), min(len(yaw_raw), i + 8)
+        yaw_s.append(sum(yaw_raw[lo:hi]) / (hi - lo))
+    for f, yw in zip(fr_, yaw_s):
+        qx = px_.evaluate(f) + math.sin(yw) * GAP
+        qy = py_.evaluate(f) - math.cos(yw) * GAP
+        yw *= 1.0 - sm_((f - (F1 - 14)) / 14.0)
+        qx = px_.evaluate(f) + math.sin(yw) * GAP
+        qy = py_.evaluate(f) - math.cos(yw) * GAP
+        kf_obj(sled, f, loc=(qx, qy, sit_z(qx, qy, (0.0, 0.0, yw))), rot=(0.0, 0.0, yw))
+    kf_obj(sled, F1 + 4, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
+    kf_obj(sled, F_PUSH0, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
+    C.walk(404, 510, [(0.24, -0.64)])
     CAPY_L = (0.0, -0.028, 0.0425)
-    PIG_L = (0.0, 0.050, 0.0425)
+    PIG_L = (0.0, 0.043, 0.0425)
+    _pk = {}
+
     def pz(f):
-        k = min(max(F_PUSH0, int(f)), F_RUN_END)
-        k = F_PUSH0 + 3 * int(round((k - F_PUSH0) / 3.0))
-        return poses[min(k, max(poses))]
+        if len(_pk.get('keys', ())) != len(poses):
+            _pk['keys'] = sorted(poses)
+        ks = _pk['keys']
+        f = min(max(float(f), ks[0]), ks[-1])
+        import bisect
+        j = bisect.bisect_right(ks, f)
+        if j >= len(ks):
+            return poses[ks[-1]]
+        k0, k1 = ks[j - 1], ks[j]
+        t = (f - k0) / float(max(1, k1 - k0))
+        p0, p1 = poses[k0], poses[k1]
+        loc = tuple(p0[0][i] + (p1[0][i] - p0[0][i]) * t for i in range(3))
+        rot = tuple(p0[1][i] + (p1[1][i] - p0[1][i]) * t for i in range(3))
+        return (loc, rot)
 
     def sled_world(f, loc):
         pp = pz(f)
@@ -321,15 +559,46 @@ def build_scene_04(hero_lib):
     parked_M = Matrix.Translation(launch)
     cap_a = Vector((C.pos[0], C.pos[1], zat(C.pos[0], C.pos[1])))
     cap_b = launch + Vector(CAPY_L)
-    for k in range(0, 41, 2):
-        u = k / 40.0
-        e = u * u * (3 - 2 * u)
-        pos = cap_a.lerp(cap_b, e) + Vector((0, 0, math.sin(math.pi * e) * 0.05))
-        kf_obj(rig_capy, 522 + k, loc=tuple(pos), rot=(0, 0, 0))
-    pose_capybara_seated(rig_capy, 566, lean=0.04)
+    CB0 = 514
+    cap_yaw0 = C.yaw
+    for f in range(CB0, CB0 + 12, 2):
+        u = (f - CB0) / 10.0
+        kf_obj(rig_capy, f, loc=tuple(cap_a), rot=(0, 0, cap_yaw0))
+        pose_capybara_seated(rig_capy, f, lean=0.16 * sm_(u), foot_tuck=-0.10 * sm_(u))
+        kf_bone(rig_capy, "arm.L", f, rot=(-0.5 * sm_(u), 0.0, 0.0))
+        kf_bone(rig_capy, "arm.R", f, rot=(-0.5 * sm_(u), 0.0, 0.0))
+    T0, T1 = CB0 + 12, CB0 + 62
+    hop_ = lambda u0, u1, u: math.sin(math.pi * max(0.0, min(1.0, (u - u0) / (u1 - u0))))
+    p1 = Vector((launch.x + 0.15, launch.y - 0.020, cap_a.z))
+    for f in range(T0, T1 + 1, 2):
+        u = (f - T0) / float(T1 - T0)
+        px_ = sm_(u / 0.25)
+        pm_ = sm_((u - 0.25) / 0.60)
+        base = cap_a.lerp(p1, px_) if u < 0.25 else p1.lerp(cap_b, pm_)
+        rise = cap_b.z - cap_a.z
+        z_ = cap_a.z + rise * (0.38 * sm_((u - 0.10) / 0.28) + 0.62 * sm_((u - 0.50) / 0.30))
+        z_ += 0.006 * math.sin((u - 0.38) * 20.0) * hop_(0.38, 0.52, u)
+        z_ += 0.022 * hop_(0.52, 0.92, u)
+        tip = -0.42 * sm_((u - 0.08) / 0.22) * (1 - sm_((u - 0.55) / 0.30))
+        yaw = cap_yaw0 * (1 - sm_((u - 0.40) / 0.45))
+        kf_obj(rig_capy, f, loc=(base.x, base.y, z_), rot=(tip, 0, yaw))
+        pose_capybara_seated(rig_capy, f, lean=0.16 * (1 - sm_((u - 0.55) / 0.35)) + 0.04 * sm_((u - 0.55) / 0.35), foot_tuck=-0.10 + 0.55 * sm_((u - 0.55) / 0.35))
+        reach = sm_(u / 0.18) * (1 - sm_((u - 0.55) / 0.30))
+        kf_bone(rig_capy, "arm.L", f, rot=(-1.0 * reach - 0.22 * (1 - reach), 0.0, 0.0))
+        kf_bone(rig_capy, "arm.R", f, rot=(-1.0 * reach - 0.22 * (1 - reach), 0.0, 0.0))
+        kf_bone(rig_capy, "foot.L", f, rot=(-0.10 - 0.80 * hop_(0.12, 0.38, u) - 0.45 * sm_((u - 0.6) / 0.3), 0.0, 0.0))
+        kf_bone(rig_capy, "foot.R", f, rot=(-0.10 - 0.80 * hop_(0.30, 0.56, u) - 0.45 * sm_((u - 0.6) / 0.3), 0.0, 0.0))
+        kf_bone(rig_capy, "head", f, rot=(0.10 * (1 - sm_((u - 0.5) / 0.3)), 0.0, 0.0))
+    for k, (dt, ln, ft) in enumerate(((4, 0.14, 0.60), (9, -0.02, 0.50), (15, 0.06, 0.45), (22, 0.04, 0.45))):
+        pose_capybara_seated(rig_capy, T1 + dt, lean=ln, foot_tuck=ft)
+        kf_obj(rig_capy, T1 + dt, loc=tuple(cap_b + Vector((0, 0, -0.006 if k == 0 else 0.0))), rot=(0, 0, 0))
+        kf_bone(rig_capy, "arm.L", T1 + dt, rot=(-0.22, 0.0, 0.0))
+        kf_bone(rig_capy, "arm.R", T1 + dt, rot=(-0.22, 0.0, 0.0))
     # --- ride: the sled follows the path from F_PUSH0 on ---
-    animate_rider(sled, ground, TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn, step=3, carve=0.30, air=airs, hide_outside=False, poses=poses)
-    create_sled_spray_plumes(col_fx, sled, F_PUSH0 + 60, F_RUN_END)
+    animate_rider(sled, ground, TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn, step=3, carve=0.30, air=airs, hide_outside=False, poses=poses, clear=sled_low, roll_pts=((-0.045, -0.064, 0.0), (0.045, -0.064, 0.0)))
+    build_snow_track(col_fx, "S04_Track", poses, ground, [-0.045, 0.045], F_PUSH0, F_RUN_END, timing.total())
+    create_snow_spray(col_fx, "S04_Sled_Spray", poses, ground, F_PUSH0, F_RUN_END, [(-0.045, 0.10, 0.0), (0.045, 0.10, 0.0)], timing.total(), persist=True)
+    create_snow_spray(col_fx, "S04_Drag_Spray", poses, ground, F_PUSH0, F_PUSH1 + 20, [(-0.045, 0.10, 0.0), (0.045, 0.10, 0.0)], timing.total(), persist=True, crawl=7.0)
     timing.add_event("sled_run", F_PUSH0 + 30, dur=1600)
     # capybara rides: ChildOf sled
     for rig, loc_l, f_attach in ((rig_capy, CAPY_L, 604), (rig_pigeon, PIG_L, 716)):
@@ -343,37 +612,118 @@ def build_scene_04(hero_lib):
     kf_constraint(rig_capy, "RideSled", F_PUSH0, 1.0)
     kf_obj(rig_capy, F_PUSH0, loc=tuple(cap_b), rot=(0, 0, 0))
     # the pigeon pushes the sled (walking behind it) and then jumps on
-    pushpts = []
-    for f in range(F_PUSH0, F_PUSH1 + 1, 6):
-        p = run.pos(f)
-        pushpts.append((p.x, p.y + 0.24))
-    P.pos = (0.0, -0.20, 0.0)
-    P.yaw = 0.0
-    P.walk(F_PUSH0, F_PUSH1 - 4, pushpts[1:], step_frames=2)
-    PIG_JUMP0, PIG_JUMP1 = F_PUSH1 - 2, F_PUSH1 + 24
-    pa = Vector((pushpts[-1][0], pushpts[-1][1], zat(pushpts[-1][0], pushpts[-1][1])))
-    for k in range(0, PIG_JUMP1 - PIG_JUMP0 + 1, 2):
-        f = PIG_JUMP0 + k
-        u = k / float(PIG_JUMP1 - PIG_JUMP0)
-        e = u * u * (3 - 2 * u)
-        f_ = min(f, F_RUN_END)
-        tgt = Vector(sled_world(f_, PIG_L))
-        pos = pa.lerp(tgt, e) + Vector((0, 0, math.sin(math.pi * e) * 0.09))
-        kf_obj(rig_pigeon, f, loc=tuple(pos), rot=(0, 0, 0))
-    pose_pigeon_seated(rig_pigeon, PIG_JUMP1, leg_angle=1.18, lean=0.08)
+    PIG_JUMP0, PIG_JUMP1 = F_PUSH1 - 6, F_PUSH1 + 28
+    def push_pos(f):
+        q = run.pos(f)
+        d = run.dir(f)
+        d = Vector((d.x, d.y, 0.0)).normalized()
+        return Vector((q.x - d.x * GAP, q.y - d.y * GAP, 0.0)), math.atan2(d.x, -d.y)
+    pp0, yw0 = push_pos(F_PUSH0)
+    from core.compat import _fcurves_of as _fco
+    for fc in _fco(rig_pigeon):
+        if fc.data_path == "location" or fc.data_path == "rotation_euler":
+            kps_ = fc.keyframe_points
+            for i_ in reversed(range(len(kps_))):
+                if F_PUSH0 - 85 <= kps_[i_].co.x < F_PUSH0:
+                    kps_.remove(kps_[i_])
+            fc.update()
+    for f in range(F_PUSH0 - 80, F_PUSH0, 6):
+        kf_obj(rig_pigeon, f, loc=(pp0.x, pp0.y, zat(pp0.x, pp0.y)), rot=(0.0, 0.0, yw0))
+    dist_ = 0.0
+    prev_ = push_pos(F_PUSH0)[0]
+    for f in range(F_PUSH0, PIG_JUMP0 + 1, 2):
+        pp_, yw_ = push_pos(f)
+        dist_ += (pp_ - prev_).length
+        prev_ = pp_
+        ph = dist_ / 0.045 * math.pi
+        env = min(1.0, (f - F_PUSH0) / 8.0)
+        lift_ = 0.0135 + 0.003 * env
+        kf_obj(rig_pigeon, f, loc=(pp_.x, pp_.y, zat(pp_.x, pp_.y) + lift_ + abs(math.sin(ph)) * 0.0035 * env), rot=(0.0, math.sin(ph) * 0.06 * env, yw_))
+        kf_bone(rig_pigeon, "leg.L", f, rot=(math.sin(ph) * 0.40 * env, 0.0, 0.0))
+        kf_bone(rig_pigeon, "leg.R", f, rot=(-math.sin(ph) * 0.40 * env, 0.0, 0.0))
+        kf_bone(rig_pigeon, "foot.L", f, rot=(-math.sin(ph) * 0.22 * env, 0.0, 0.0))
+        kf_bone(rig_pigeon, "foot.R", f, rot=(math.sin(ph) * 0.22 * env, 0.0, 0.0))
+    from mathutils.bvhtree import BVHTree as _BVH
+    _pig_mesh = next(o for o in scene.objects if o.type == 'MESH' and o.name.startswith("Pigeon_Plush") and "S04" in o.name)
+    _gi = {g.name: g.index for g in _pig_mesh.vertex_groups}
+    _foot_ids = [i for i, v in enumerate(_pig_mesh.data.vertices)
+                 if any(g.group in (_gi["foot.L"], _gi["leg.L"], _gi["foot.R"], _gi["leg.R"]) and g.weight > 0.5 for g in v.groups)]
+    _terr = slope.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    _terr.transform(slope.matrix_world)
+    _tb = _BVH.FromPolygons([v.co[:] for v in _terr.vertices], [p.vertices[:] for p in _terr.polygons])
+    _dz = []
+    for f in range(F_PUSH0, PIG_JUMP0 + 1, 2):
+        scene.frame_set(timing.T(f))
+        dg_ = bpy.context.evaluated_depsgraph_get()
+        ev_ = _pig_mesh.evaluated_get(dg_)
+        me_ = ev_.to_mesh()
+        W_ = ev_.matrix_world
+        gap = 9.0
+        for i in _foot_ids:
+            v = W_ @ me_.vertices[i].co
+            h = _tb.ray_cast(Vector((v.x, v.y, v.z + 1.0)), Vector((0, 0, -1)), 3.0)
+            if h[0] is not None:
+                gap = min(gap, v.z - h[0].z)
+        ev_.to_mesh_clear()
+        _dz.append((f, gap - 0.0015 if gap < 9.0 else 0.0))
+    slope.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
+    _sm = [sum(d for _, d in _dz[max(0, i - 1):i + 2]) / len(_dz[max(0, i - 1):i + 2]) for i in range(len(_dz))]
+    for f, dzf in zip([d[0] for d in _dz], _sm):
+        scene.frame_set(timing.T(f))
+        cur = rig_pigeon.location.copy()
+        kf_obj(rig_pigeon, f, loc=(cur.x, cur.y, cur.z - dzf))
+    scene.frame_set(timing.T(first))
+    pa = push_pos(PIG_JUMP0)[0]
+    pa.z = zat(pa.x, pa.y) + 0.0165
+    ya = push_pos(PIG_JUMP0)[1]
+    M_s = lambda f_: Matrix.LocRotScale(Vector(pz(f_)[0]), Euler(pz(f_)[1], 'XYZ'), None)
+    pa_full = Vector((pa.x, pa.y, pa.z))
+    l0 = M_s(PIG_JUMP0).inverted() @ pa_full
+    PIGL = Vector(PIG_L)
+    e_start = Vector((0.0, 0.0, ya))
+    for f in range(PIG_JUMP0, PIG_JUMP1 + 1):
+        u = (f - PIG_JUMP0) / float(PIG_JUMP1 - PIG_JUMP0)
+        e_ = sm_(u)
+        arc = 0.085 * math.sin(math.pi * u) ** 2.0
+        sit = -0.004 * sm_((u - 0.80) / 0.20)
+        loc_l = l0.lerp(PIGL, e_) + Vector((0.0, 0.0, arc + sit))
+        wpos = M_s(min(f, F_RUN_END)) @ loc_l
+        se = Vector(pz(min(f, F_RUN_END))[1])
+        rot_ = e_start.lerp(se, sm_((u - 0.15) / 0.85))
+        kf_obj(rig_pigeon, f, loc=tuple(wpos), rot=tuple(rot_))
+    set_key_interp('BEZIER')
+    legL0, footL0 = math.sin(ph) * 0.40 * env, -math.sin(ph) * 0.22 * env
+    for f in range(PIG_JUMP0, PIG_JUMP1 + 1, 2):
+        u = (f - PIG_JUMP0) / float(PIG_JUMP1 - PIG_JUMP0)
+        w_ = sm_(min(1.0, u * 1.25))
+        tuck = -0.30 * math.sin(math.pi * min(1.0, u * 1.1)) ** 1.5
+        kf_bone(rig_pigeon, "leg.L", f, rot=(legL0 * (1 - w_) - 1.18 * w_ + tuck, 0.0, 0.0))
+        kf_bone(rig_pigeon, "leg.R", f, rot=(-legL0 * (1 - w_) - 1.18 * w_ + tuck, 0.0, 0.0))
+        kf_bone(rig_pigeon, "foot.L", f, rot=(footL0 * (1 - w_) + 0.45 * w_, 0.0, 0.0))
+        kf_bone(rig_pigeon, "foot.R", f, rot=(-footL0 * (1 - w_) + 0.45 * w_, 0.0, 0.0))
+    pose_pigeon_seated(rig_pigeon, PIG_JUMP1, leg_angle=1.18, lean=0.08, drop=0.012)
     con = rig_pigeon.constraints.new('CHILD_OF')
     con.name = "RideSled"
     con.target = sled
     con.inverse_matrix = Matrix.LocRotScale(Vector(pz(PIG_JUMP1)[0]), Euler(pz(PIG_JUMP1)[1], 'XYZ'), None).inverted()
     kf_constraint(rig_pigeon, "RideSled", first, 0.0)
     kf_constraint(rig_pigeon, "RideSled", PIG_JUMP1, 1.0)
-    kf_obj(rig_pigeon, PIG_JUMP1, loc=tuple(sled_world(PIG_JUMP1, PIG_L)), rot=(0, 0, 0))
+    kf_obj(rig_pigeon, PIG_JUMP1, loc=tuple(sled_world(PIG_JUMP1, PIG_L)), rot=tuple(pz(PIG_JUMP1)[1]))
     # ride animation: wind in the feathers / ears, leaning and cheering in the air
-    for f in range(PIG_JUMP1 + 6, F_RUN_END + 1, 6):
+    def _impact(f):
+        v = 0.0
+        for a_ in airs:
+            d_ = f - a_['f1']
+            if 0 <= d_ <= 30:
+                v = max(v, math.exp(-d_ / 4.5) * (1.0 - math.exp(-(d_ + 0.5) / 1.1)))
+        return v
+    ride_f = sorted(set(range(PIG_JUMP1 + 6, F_RUN_END + 1, 6)) | {f_ for a_ in airs for f_ in range(a_['f1'] - 2, a_['f1'] + 31, 2)})
+    for f in ride_f:
         sec = f / 24.0
         in_air = any(a['f0'] - 2 <= f <= a['f1'] + 4 for a in airs)
-        pose_pigeon_seated(rig_pigeon, f, leg_angle=1.18, lean=0.08 + 0.05 * math.sin(sec * 1.3), wing_spread=0.12 + (0.55 if in_air else 0.12 * math.sin(sec * 3.0) ** 2))
-        pose_capybara_seated(rig_capy, f, lean=0.04 + 0.05 * math.sin(sec * 0.9), foot_tuck=0.45 + (0.4 if in_air else 0.0))
+        imp = _impact(f)
+        pose_pigeon_seated(rig_pigeon, f, leg_angle=1.18, lean=0.08 + 0.05 * math.sin(sec * 1.3) + 0.16 * imp, drop=0.012 + 0.010 * imp, wing_spread=0.12 + (0.55 if in_air else 0.12 * math.sin(sec * 3.0) ** 2))
+        pose_capybara_seated(rig_capy, f, lean=0.04 + 0.05 * math.sin(sec * 0.9) + 0.12 * imp, foot_tuck=0.45 + (0.4 if in_air else 0.0))
         kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.35 * math.sin(sec * 9.0), 0.0))
         kf_bone(rig_capy, "ear.R", f, rot=(0.0, -0.35 * math.sin(sec * 9.0 + 1), 0.0))
         kf_bone(rig_capy, "arm.L", f, rot=(-0.8 if in_air else -0.22, 0.0, 0.0))
@@ -392,7 +742,7 @@ def build_scene_04(hero_lib):
         return W.to_translation(), W.to_euler('XYZ')
     wc, ec = world_of(F_PUSH0, cap_b)
     wp, ep = world_of(PIG_JUMP1, tuple(sled_world(PIG_JUMP1, PIG_L)))
-    STAT = Vector((2.35, -41.3, 0.0))
+    STAT = Vector((STATION_X, -41.3, 0.0))
     STAT.z = zs(STAT.x, STAT.y) + 0.012
     # gondola deck: a solid plank platform sunk into the flat pad; the heroes walk on it (ground sampler includes it)
     bm = bmesh.new()
@@ -402,9 +752,11 @@ def build_scene_04(hero_lib):
     gz2 = GroundSampler([slope, deck])
     zs = lambda x, y: gz2.z(x, y, default=0.0)
     P.g = C.g = gz2
-    # no tree may stand in the corridor of the departing cabin (x = STAT.x, climbing along +Y)
     trees = [o for o in bpy.data.objects if o.name.startswith("S4Pine_") and "Master" not in o.name and o.users_scene and o.users_scene[0] is scene]
-    cleared = clear_props_near(trees, [(STAT.x, STAT.y + 0.35 * k) for k in range(0, 40)], 0.85)
+    L0y_ = STAT.y + 3.3
+    corridor = [(STAT.x + (GONDOLA_X - STAT.x) * t_, STAT.y + (L0y_ - STAT.y) * t_) for t_ in [k / 20.0 for k in range(21)]]
+    corridor += [(GONDOLA_X, L0y_ + 0.35 * k) for k in range(0, 60)]
+    cleared = clear_props_near(trees, corridor, 2.0)
     print(f"[S04] trees cleared from the cabin corridor: {cleared}")
     def dismount(rig, f_d, w, e, to, f_land, arc=0.05):
         kf_constraint(rig, "RideSled", f_d - 1, 1.0)
@@ -447,47 +799,92 @@ def build_scene_04(hero_lib):
     rk = _finish(col_env, bmr, "S04_Sled_Rack", [get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))], loc=tuple(RACK))
     rk.parent = None
     # pigeon pushes the sled (from the back, holding the handle) over to the rack
-    dirv = (RACK + Vector((0.0, 0.22, 0.0)) - sled_end)
+    PARK = RACK + Vector((0.0, 0.17, 0.0))
+    dirv = (PARK - sled_end)
     dirv.z = 0.0
     L_push = dirv.length
     dirv.normalize()
     yaw_sled = math.atan2(dirv.x, -dirv.y)
     FP0, FP1 = E0 + 100, E0 + 215
-    for f in range(FP0, FP1 + 1, 3):
+    run_pts = [Vector(v.co) for v in sled.data.vertices if v.co.z < 0.03]
+    def _slide(f_):
+        u_ = (f_ - FP0) / float(FP1 - FP0)
+        e_ = u_ * u_ * (3 - 2 * u_)
+        return sled_end + dirv * (L_push * e_), u_
+    def _best_pitch(q_, yaw_):
+        best_ = (9e9, 0.0)
+        for k_ in range(-30, 31):
+            al_ = k_ * 0.01
+            R_ = Euler((al_, 0.0, yaw_), 'XYZ').to_matrix()
+            ws_ = [R_ @ p_ for p_ in run_pts]
+            gs_ = [zs(q_.x + w_.x, q_.y + w_.y) for w_ in ws_]
+            zz_ = max(g_ - w_.z for g_, w_ in zip(gs_, ws_))
+            cost_ = sum(zz_ + w_.z - g_ for g_, w_ in zip(gs_, ws_)) / len(ws_)
+            if cost_ < best_[0]:
+                best_ = (cost_, al_)
+        return best_[1]
+    yaw_of = {}
+    for f in range(FP0, FP1 + 1, 1):
         u = (f - FP0) / float(FP1 - FP0)
-        e = u * u * (3 - 2 * u)
-        q = sled_end + dirv * (L_push * e)
-        kf_obj(sled, f, loc=(q.x, q.y, zs(q.x, q.y)), rot=(0, 0, yaw_sled if u > 0.02 else pz(E0)[1][2]))
+        sm = lambda x_: (lambda c_: c_ * c_ * (3 - 2 * c_))(max(0.0, min(1.0, x_)))
+        yw0 = pz(E0)[1][2]
+        yw0 += 2 * math.pi * round((yaw_sled - yw0) / (2 * math.pi))
+        yaw_of[f] = (yw0 + (yaw_sled - yw0) * sm(u * 4.0)) * (1.0 - sm((u - 0.55) / 0.45))
+    pitch_of = {}
+    for f in range(FP0, FP1 + 1, 2):
+        q_, _u = _slide(f)
+        pitch_of[f] = _best_pitch(q_, yaw_of[f])
+    fk = sorted(pitch_of)
+    for i_, f in enumerate(fk):
+        nb = [pitch_of[g] for g in fk[max(0, i_ - 2): i_ + 3]]
+        pitch_of[f] = sum(nb) / len(nb)
+    for f in range(FP0, FP1 + 1, 1):
+        q, u = _slide(f)
+        sm = lambda x_: (lambda c_: c_ * c_ * (3 - 2 * c_))(max(0.0, min(1.0, x_)))
+        ks_ = min(fk, key=lambda g: abs(g - f))
+        pitch_k = pitch_of[ks_] * (1.0 - sm((u - 0.80) / 0.20))
+        kf_obj(sled, f, loc=(q.x, q.y, sit_z(q.x, q.y, (pitch_k, 0, yaw_of[f]), zs)), rot=(pitch_k, 0, yaw_of[f]))
     behind = lambda e_: sled_end + dirv * (L_push * e_) - dirv * 0.27
     pp = [behind(k / 6.0) for k in range(0, 7)]
     P.walk(E0 + 91, E0 + 100, [(pp[0].x, pp[0].y)], step_frames=2)
     P.walk(FP0, FP1, [(q.x, q.y) for q in pp[1:]], step_frames=2)
-    # lean it against the rack
-    qf = sled_end + dirv * L_push
-    kf_obj(sled, FP1 + 3, loc=(qf.x, qf.y, zs(qf.x, qf.y)), rot=(0, 0, yaw_sled))
-    kf_obj(sled, FP1 + 30, loc=(RACK.x, RACK.y + 0.07, RACK.z + 0.0), rot=(-1.30, 0, math.pi))
+    kf_obj(sled, FP1 + 3, loc=(PARK.x, PARK.y, zs(PARK.x, PARK.y)), rot=(0, 0, 0))
     for f in range(FP1 + 36, last + 1, 40):
-        kf_obj(sled, f, loc=(RACK.x, RACK.y + 0.07, RACK.z + 0.0), rot=(-1.30, 0, math.pi))
+        kf_obj(sled, f, loc=(PARK.x, PARK.y, zs(PARK.x, PARK.y)), rot=(0, 0, 0))
     # the heroes walk over to the lower gondola station
     DOOR_X = STAT.x - 0.17
     C.walk(E0 + 105, E0 + 270, [(1.2, -40.6), (DOOR_X - 0.20, STAT.y - 0.02)], step_frames=2)
     P.walk(FP1 + 3, FP1 + 90, [(1.4, -41.2), (DOOR_X - 0.26, STAT.y + 0.05)], step_frames=2)
     timing.add_event("steps", E0 + 105, dur=170)
     # station + cabin
-    build_chalet(col_env, "S04_Gondola_Station", (STAT.x + 1.9, STAT.y, zs(STAT.x + 1.9, STAT.y) - 0.003), rot_z=-math.pi / 2,
-                 w=1.1, d=0.7, h=0.36, scale=1.5, sign=["GONDOLA"], mat_wall=(0.30, 0.30, 0.34), fdn=0.1)
-    cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10))
+    CH_X, CH_SC = STAT.x + 1.9, 1.5
+    fp_ = [zs(CH_X + dx_, STAT.y + dy_) for dx_ in (-0.52, 0.0, 0.52) for dy_ in (-0.83, -0.42, 0.0, 0.42, 0.83)]
+    ch_hi, ch_lo = max(fp_), min(fp_)
+    build_chalet(col_env, "S04_Gondola_Station", (CH_X, STAT.y, ch_hi - 0.02), rot_z=-math.pi / 2,
+                 w=1.1, d=0.7, h=0.36, scale=CH_SC, sign=["GONDOLA"], mat_wall=(0.30, 0.30, 0.34),
+                 fdn=(ch_hi - ch_lo + 0.08) / CH_SC, base_mat=2, drop=(ch_hi - ch_lo + 0.08) / CH_SC)
+    cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10), doorway=True)
     cab_t = {}
     V = 0.9 / 24.0
     T_DEP = E0 + 410
+    L0y = STAT.y + 3.3
+    d0 = math.hypot(GONDOLA_X - STAT.x, L0y - STAT.y)
+    def foot_top(x, y):
+        return max(zs(x + dx_, y + dy_) for dx_ in (-0.17, 0.0, 0.17) for dy_ in (-0.13, 0.0, 0.13))
+    def route_xy(s_):
+        if s_ <= d0:
+            t_ = s_ / d0
+            return STAT.x + (GONDOLA_X - STAT.x) * t_, STAT.y + (L0y - STAT.y) * t_
+        return GONDOLA_X, L0y + (s_ - d0)
     def cab_xyz(f):
         if f <= T_DEP:
             return Vector(STAT)
         u = min(1.0, (f - T_DEP) / 50.0)
         dist = V * (0.5 * 50.0 * (u * u * (3 - 2 * u) if False else u * u)) if f - T_DEP < 50 else V * (25.0 + (f - T_DEP - 50))
-        y = STAT.y + dist
-        z = max(STAT.z + 0.05 * dist, zs(STAT.x, y) + 0.10)
-        return Vector((STAT.x, y, z))
+        x, y = route_xy(dist)
+        w_ = sm_(min(1.0, dist / 1.2))
+        z = STAT.z + w_ * max(0.05 * dist, foot_top(x, y) + 0.03 - STAT.z)
+        return Vector((x, y, z))
     for f in range(first, last + 1, 6 if True else 1):
         if f > T_DEP - 6 or f in (first,):
             q = cab_xyz(f)
@@ -504,27 +901,39 @@ def build_scene_04(hero_lib):
     timing.add_event("laughter", E0 + 70, dur=40)
     timing.add_event("gondola_open", D_OPEN0, dur=48)
     timing.add_event("gondola_close", D_CLOSE0, dur=48)
-    SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.050)
+    SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.052)
     FB_C, FB_P = D_OPEN0 + 38, D_OPEN0 + 76
     for rig, sl, fb, Ac, arc in ((rig_capy, SEAT_C, FB_C, C, 0.07), (rig_pigeon, SEAT_P, FB_P, P, 0.09)):
         a = Vector((Ac.pos[0], Ac.pos[1], Ac.pos[2]))
         pass
-    # boarding: hop through the open door (the doors are on the side walls, heroes arrive from -X)
+    TAIL_UP = 1.0
     def board(rig, Actor_, sl, f0, f1, arc, kind):
         a = Vector(Actor_.pos)
         a.z = zs(a.x, a.y)
-        b = STAT + Vector(sl)
-        mid = Vector((STAT.x - 0.17, STAT.y + sl[1] * 0.5, STAT.z + 0.04))
+        yx = Actor_.face((STAT.x - 0.17, STAT.y))
+        zf = STAT.z
+        W_out = Vector((STAT.x - 0.26, STAT.y + 0.005, zf))
+        W_door = Vector((STAT.x - 0.17, STAT.y + 0.005, zf + arc + 0.012))
+        W_in = Vector((STAT.x - 0.07, STAT.y + 0.03, zf + 0.012))
+        seat = Vector((STAT.x + sl[0], STAT.y + sl[1], zf + sl[2]))
+        P_up = Vector((STAT.x + sl[0], STAT.y + 0.06, zf + sl[2] + 0.02))
+        knots = [(0.00, a, yx), (0.28, W_out, yx), (0.50, W_door, yx), (0.66, W_in, yx), (0.80, P_up, math.pi), (1.00, seat, math.pi)]
+        sm = lambda x_: x_ * x_ * (3 - 2 * x_)
         for k in range(0, f1 - f0 + 1, 2):
             u = k / float(f1 - f0)
-            e = u * u * (3 - 2 * u)
-            q = a.lerp(mid, min(1.0, e * 2.0)) if e < 0.5 else mid.lerp(b, (e - 0.5) * 2.0)
-            q = q + Vector((0, 0, math.sin(math.pi * e) * arc))
-            kf_obj(rig, f0 + k, loc=tuple(q), rot=(0, 0, math.pi * (e if e < 1 else 1) * 0.0 + math.pi * (0.0 if u < 0.0 else e)))
+            for (u0, p0, y0), (u1, p1, y1) in zip(knots[:-1], knots[1:]):
+                if u <= u1:
+                    t_ = (u - u0) / (u1 - u0)
+                    break
+            q = p0.lerp(p1, sm(t_) if u1 <= 0.5 else t_)
+            yaw = y0 + (y1 - y0) * (sm(t_) if y1 != y0 else 0.0)
+            kf_obj(rig, f0 + k, loc=tuple(q), rot=(0, 0, yaw))
+            if kind == 'p':
+                kf_bone(rig, "tail_base", f0 + k, rot=(TAIL_UP * sm(min(1.0, u / 0.8)), 0.0, 0.0))
     C.idle(E0 + 271, FB_C - 1, yaw=C.face((STAT.x, STAT.y)), head_pitch=0.0)
-    board(rig_capy, C, SEAT_C, FB_C, FB_C + 34, 0.07, 'c')
+    board(rig_capy, C, SEAT_C, FB_C, FB_C + 34, 0.0, 'c')
     P.idle(FP1 + 91, FB_P - 1, yaw=P.face((STAT.x, STAT.y)), head_pitch=0.0)
-    board(rig_pigeon, P, SEAT_P, FB_P, FB_P + 34, 0.09, 'p')
+    board(rig_pigeon, P, SEAT_P, FB_P, FB_P + 34, 0.0, 'p')
     pose_capybara_seated(rig_capy, FB_C + 30, lean=0.03)
     pose_pigeon_seated(rig_pigeon, FB_P + 30, leg_angle=1.18, lean=0.06)
     cab_mat = Matrix.Translation(STAT)
@@ -575,38 +984,91 @@ def build_scene_04(hero_lib):
         z = ground.z(q.x, q.y, default=0.0) + up
         return (q.x, q.y, z)
 
+    from core.compat import _fcurves_of
+    _fc_cache = {}
+
+    def fc_xy(obj, f):
+        if obj not in _fc_cache:
+            _fc_cache[obj] = {(c.data_path, c.array_index): c for c in _fcurves_of(obj)}
+        d = _fc_cache[obj]
+        return Vector((d[("location", 0)].evaluate(f), d[("location", 1)].evaluate(f)))
+
+    def action_pt(f, up=0.07, w_sled=0.5):
+        a_ = fc_xy(rig_pigeon, f)
+        b_ = fc_xy(sled, f)
+        w = 0.0 if f < 322 else min(1.0, (f - 322) / 12.0) * w_sled
+        q = a_.lerp(b_, w)
+        return (q.x, q.y, ground.z(q.x, q.y, default=0.0) + up)
+
     def at_sled(f, up=0.06):
         p = run.pos(max(f, F_PUSH0))
-        return (p.x, p.y, ground.z(p.x, p.y) + up)
+        z_ = max(ground.z(p.x, p.y), pz(f)[0][2])
+        return (p.x, p.y, z_ + up)
 
     def gz(x, y, dz=0.0):
         return ground.z(x, y, default=0.0) + dz
     K = dict(pullback=1.0, lens_scale=1.0, ground=ground)
     add_shot(scene, col_cams, "01_Clouds", 1, [(1, (1.2, 3.8, TOP_Z + 3.7)), (120, (0.2, 3.0, TOP_Z + 1.3)), (250, (-0.2, 1.9, TOP_Z + 0.65))],
              [(1, (-1.0, 0.3, TOP_Z + 0.6)), (120, (-1.6, 0.4, TOP_Z + 0.4)), (250, (-1.7, 0.5, TOP_Z + 0.3))], lens=22, fstop=6, seed=41, name="S04_01_Clouds", **K)
-    add_shot(scene, col_cams, "02_PullOut", 251, [(251, (-0.45, 1.65, gz(-0.45, 1.65, 0.45))), (360, (-0.35, 1.30, gz(-0.35, 1.30, 0.38))), (440, (-0.50, 0.05, gz(-0.5, 0.05, 0.30)))],
-             [(251, (-1.2, 0.60, TOP_Z + 0.15)), (360, (-1.15, 0.50, TOP_Z + 0.12)), (440, (-0.85, 0.2, TOP_Z + 0.07))], lens=34, fstop=4, seed=42, name="S04_02_PullOut", **K)
+    add_shot(scene, col_cams, "02_PullOut", 251, [(251, (-0.45, 1.65, gz(-0.45, 1.65, 0.45))), (360, (-0.55, 1.15, gz(-0.55, 1.15, 0.34))), (440, (-0.95, -0.30, gz(-0.95, -0.30, 0.30)))],
+             [(f_, action_pt(f_)) for f_ in (251, 290, 322, 345, 362, 395, 440)], lens=34, fstop=4, seed=42, name="S04_02_PullOut", **K)
     add_shot(scene, col_cams, "03_Start", 441, [(441, (0.85, -0.10, gz(0.85, -0.10, 0.24))), (540, (0.62, -0.55, gz(0.62, -0.55, 0.20))), (600, (0.55, -0.35, gz(0.55, -0.35, 0.18)))],
-             [(441, (-0.4, -0.55, TOP_Z + 0.08)), (540, (0.0, -0.70, TOP_Z + 0.06)), (600, (0.0, -0.60, TOP_Z + 0.07))], lens=34, fstop=4, seed=43, name="S04_03_Start", **K)
-    add_shot(scene, col_cams, "04_Push", 601, [(601, rel(601, -0.65, 0.40, 0.14)), (690, rel(690, -0.55, 0.45, 0.12)), (760, rel(760, 0.5, 0.40, 0.14))],
-             [(601, at_sled(601, 0.08)), (690, at_sled(690, 0.08)), (760, at_sled(760, 0.08))], lens=32, fstop=4, seed=44, name="S04_04_Push", **K)
-    add_shot(scene, col_cams, "05_ChaseFront", 761, [(761, rel(761, -0.55, 0.0, 0.14)), (900, rel(900, -0.60, 0.10, 0.16)), (1000, rel(1000, -0.55, -0.12, 0.13))],
-             [(761, at_sled(761, 0.07)), (900, at_sled(900, 0.07)), (1000, at_sled(1000, 0.07))], lens=30, fstop=5, seed=45, name="S04_05_ChaseFront", **K)
-    add_shot(scene, col_cams, "06_SideTele", 1001, [(1001, rel(1001, 1.8, 1.8, 0.4)), (1100, rel(1100, 0.0, 2.0, 0.35)), (1250, rel(1250, -1.6, 1.8, 0.4))],
-             [(1001, at_sled(1001)), (1100, at_sled(1100)), (1250, at_sled(1250))], lens=70, fstop=6, seed=46, name="S04_06_SideTele", **K)
-    add_shot(scene, col_cams, "07_Drone", 1251, [(1251, rel(1251, 0.6, 0.4, 2.2)), (1350, rel(1350, 0.4, 0.2, 2.6)), (1450, rel(1450, -0.4, 0.2, 2.4))],
-             [(1251, at_sled(1251)), (1350, at_sled(1350)), (1450, at_sled(1450))], lens=30, fstop=7, seed=47, name="S04_07_Drone", **K)
-    a2, a3 = airs[1], airs[2]
-    add_shot(scene, col_cams, "08_SpinJump", 1451, [(1451, rel(1451, -0.9, 0.9, 0.18)), (a2['f0'] - 5, rel(a2['f0'] - 5, -0.8, 1.0, 0.22)), (1560, rel(1560, -0.6, 1.0, 0.28))],
-             [(1451, at_sled(1451)), (a2['f0'] - 5, at_sled(a2['f0'] - 5)), (1560, at_sled(1560))], lens=36, fstop=5, seed=48, name="S04_08_SpinJump", **K)
-    add_shot(scene, col_cams, "09_OverShoulder", 1561, [(1561, rel(1561, 0.26, 0.0, 0.16)), (1660, rel(1660, 0.30, 0.08, 0.18)), (1760, rel(1760, 0.26, -0.06, 0.16))],
-             [(1561, rel(1561, -1.0, 0.0, 0.05)), (1660, rel(1660, -1.0, 0.0, 0.05)), (1760, rel(1760, -1.0, 0.0, 0.05))], lens=22, fstop=8, seed=49, name="S04_09_OverShoulder", **K)
-    add_shot(scene, col_cams, "10_BigAir", 1761, [(1761, rel(1761, -1.6, 1.4, 0.22)), (a3['f0'], rel(a3['f0'] + 8, -1.4, 1.3, 0.12)), (1900, rel(1900, -1.2, 1.6, 0.3))],
-             [(1761, at_sled(1761)), (a3['f0'], at_sled(a3['f0'] + 10, 0.12)), (1900, at_sled(1900))], lens=45, fstop=5, seed=50, name="S04_10_BigAir", **K)
-    add_shot(scene, col_cams, "11_Bank", 1901, [(1901, rel(1901, 1.2, 1.0, 0.25)), (F_RUN_END, rel(F_RUN_END, -0.8, 1.2, 0.30)), (E0 + 60, (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25)))],
-             [(1901, at_sled(1901)), (F_RUN_END, at_sled(F_RUN_END)), (E0 + 60, (sled_end.x, sled_end.y, gz(sled_end.x, sled_end.y, 0.06)))], lens=30, fstop=6, seed=51, name="S04_11_Bank", **K)
+             [(f_, action_pt(f_, 0.06, 0.6)) for f_ in (441, 470, 504, 540, 570, 600)], lens=34, fstop=4, seed=43, name="S04_03_Start", **K)
+    a1, a2, a3 = airs
+    S08, S09, S10, S11 = a2['f0'] - 45, a2['f1'] + 62, a3['f0'] - 50, a3['f1'] + 46
+    def dense(offs, step=40):
+        fs_ = [o_[0] for o_ in offs]
+        out = []
+        for f_ in list(range(fs_[0], fs_[-1], step)) + [fs_[-1]]:
+            b_, s_, u_ = (float(np.interp(f_, fs_, [o_[i_] for o_ in offs])) for i_ in (1, 2, 3))
+            out.append((f_, rel(f_, b_, s_, u_)))
+        return out
+
+    def aim(f0_, f1_, up=0.06, step=20, win=36):
+        fr_all = list(range(f0_ - win, f1_ + win + 1))
+        pts_ = []
+        for f_ in fr_all:
+            q_ = at_sled(max(f_, F_PUSH0), up)
+            pts_.append(q_)
+        out = []
+        for f_ in list(range(f0_, f1_, step)) + [f1_]:
+            i_ = f_ - (f0_ - win)
+            lo_, hi_ = max(0, i_ - win), min(len(pts_), i_ + win + 1)
+            out.append((f_, tuple(sum(p_[k_] for p_ in pts_[lo_:hi_]) / (hi_ - lo_) for k_ in range(3))))
+        return out
+    add_shot(scene, col_cams, "04_Push", 601, dense([(601, 0.75, 0.45, 0.14), (690, 0.15, 0.55, 0.12), (760, -0.35, 0.45, 0.14)]), aim(601, 760, 0.08),
+             lens=32, fstop=4, seed=44, name="S04_04_Push", **K)
+    add_shot(scene, col_cams, "05_ChaseFront", 761, dense([(761, -0.55, -0.05, 0.14), (900, -0.60, 0.10, 0.16), (1000, -0.55, -0.12, 0.13)]), aim(761, 1000, 0.07),
+             lens=30, fstop=5, seed=45, name="S04_05_ChaseFront", **K)
+    tele_pts = []
+    for f_ in range(1001, 1251, 5):
+        q_ = rel(f_, float(np.interp(f_, (1001, 1100, 1250), (-1.8, 0.0, 1.6))), float(np.interp(f_, (1001, 1100, 1250), (-1.8, -2.0, -1.8))), 0.0)
+        tele_pts.append((q_[0], q_[1]))
+    n_cl = 0
+    for o_ in bpy.data.objects:
+        if o_.name.startswith("S4Pine_") and "Master" not in o_.name and o_.users_scene and o_.users_scene[0] is scene:
+            if min((o_.location.x - x_) ** 2 + (o_.location.y - y_) ** 2 for x_, y_ in tele_pts) < 0.6 ** 2:
+                o_.scale = (0.0001,) * 3
+                n_cl += 1
+    print("[S04] trees cleared from the side-tele camera path:", n_cl)
+    add_shot(scene, col_cams, "06_SideTele", 1001, dense([(1001, -1.8, -1.8, 0.4), (1100, 0.0, -2.0, 0.35), (1250, 1.6, -1.8, 0.4)]), aim(1001, 1250),
+             lens=70, fstop=6, seed=46, name="S04_06_SideTele", **K)
+    add_shot(scene, col_cams, "07_Drone", 1251, dense([(1251, 0.6, -0.4, 2.2), (1300, 0.4, -0.2, 2.6), (S08 - 1, -0.4, -0.2, 2.4)]), aim(1251, S08 - 1),
+             lens=30, fstop=7, seed=47, name="S04_07_Drone", **K)
+    add_shot(scene, col_cams, "08_SpinJump", S08, dense([(S08, -1.0, 0.9, 0.18), (a2['f0'], -0.5, 1.0, 0.24), (a2['f1'] + 30, 0.4, 1.0, 0.28), (S09 - 1, 0.7, 1.0, 0.28)], 24), aim(S08, S09 - 1, 0.08, 12, 14),
+             lens=36, fstop=5, seed=48, name="S04_08_SpinJump", **K)
+    add_shot(scene, col_cams, "09_OverShoulder", S09, dense([(S09, 0.85, 0.22, 0.42), ((S09 + S10) // 2, 0.90, 0.20, 0.45), (S10 - 1, 0.85, -0.12, 0.42)]),
+             [(f_, rel(f_, -1.0, 0.0, 0.05)) for f_ in list(range(S09, S10 - 1, 20)) + [S10 - 1]], lens=22, fstop=8, seed=49, name="S04_09_OverShoulder", **K)
+    add_shot(scene, col_cams, "10_BigAir", S10, dense([(S10, 1.9, 1.0, 0.60), (a3['f0'] + 8, 1.3, 0.2, 0.90), (S11 - 1, -1.3, 1.4, 0.55)], 24), aim(S10, S11 - 1, 0.09, 12, 14),
+             lens=45, fstop=5, seed=50, name="S04_10_BigAir", **K)
+    bank_cam = dense([(S11, 1.2, 1.0, 0.25), (1990, 1.4, 0.9, 0.32), (2110, 1.5, 0.9, 0.35), (2170, 0.6, 1.1, 0.32)], 20)
+    fin_bank = (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25))
+    bank_cam.append((F_RUN_END, fin_bank))
+    bank_cam.append((E0 + 60, fin_bank))
+    bank_aim = aim(S11, F_RUN_END, 0.06, 20, 30) + [(E0 + 60, (sled_end.x, sled_end.y, gz(sled_end.x, sled_end.y, 0.06)))]
+    add_shot(scene, col_cams, "11_Bank", S11, bank_cam, bank_aim, lens=30, fstop=6, seed=51, name="S04_11_Bank", **K)
     add_shot(scene, col_cams, "12_Unload", E0 + 61, [(E0 + 61, (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25))), (E0 + 200, (sled_end.x + 0.5, sled_end.y + 1.1, gz(sled_end.x + 0.5, sled_end.y + 1.1, 0.24)))],
-             [(E0 + 61, (sled_end.x, sled_end.y, gz(sled_end.x, sled_end.y, 0.06))), (E0 + 200, (RACK.x - 0.1, RACK.y + 0.2, gz(RACK.x, RACK.y, 0.08)))], lens=32, fstop=5, seed=52, name="S04_12_Unload", **K)
+             [(f_, (lambda q: (q.x, q.y, gz(q.x, q.y, 0.06)))(fc_xy(sled, f_).lerp(fc_xy(rig_pigeon, f_), 0.35))) for f_ in (E0 + 61, E0 + 100, E0 + 140, E0 + 180, E0 + 200)], lens=32, fstop=5, seed=52, name="S04_12_Unload", **K)
     add_shot(scene, col_cams, "13_ToStation", E0 + 201, [(E0 + 201, (0.6, -39.0, gz(0.6, -39.0, 0.35))), (E0 + 330, (1.0, -39.6, gz(1.0, -39.6, 0.30)))],
              [(E0 + 201, (1.0, -41.0, gz(1.0, -41.0, 0.06))), (E0 + 330, (STAT.x - 0.5, STAT.y, gz(STAT.x - 0.5, STAT.y, 0.08)))], lens=28, fstop=6, seed=53, name="S04_13_ToStation", **K)
     add_shot(scene, col_cams, "14_Doors", E0 + 331, [(E0 + 331, (STAT.x - 1.1, STAT.y - 0.55, gz(STAT.x - 1.1, STAT.y - 0.55, 0.20))), (T_DEP - 10, (STAT.x - 0.95, STAT.y - 0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18)))],
@@ -614,8 +1076,50 @@ def build_scene_04(hero_lib):
     def cab_pt(f, dx=0.0, dy=0.0, dz=0.14):
         q = cab_xyz(f)
         return (q.x + dx, q.y + dy, q.z + dz)
-    add_shot(scene, col_cams, "15_Depart", T_DEP - 9, [(T_DEP - 9, cab_pt(T_DEP - 9, 1.0, -0.8, 0.30)), (T_DEP + 60, cab_pt(T_DEP + 60, 0.10, 0.62, 0.16)), (last, cab_pt(last, 0.10, 0.62, 0.16))],
-             [(T_DEP - 9, cab_pt(T_DEP - 9, 0.0, 0.0, 0.10)), (T_DEP + 60, cab_pt(T_DEP + 60, 0.0, -0.07, 0.07)), (last, cab_pt(last, 0.0, -0.07, 0.07))], lens=30, fstop=4, seed=55, name="S04_15_Depart", **K)
+    def follow(offs, step=12):
+        fs_ = [o_[0] for o_ in offs]
+        out_ = []
+        for f_ in list(range(T_DEP - 9, last, step)) + [last]:
+            dx_, dy_, dz_ = (float(np.interp(f_, fs_, [o_[i_] for o_ in offs])) for i_ in (1, 2, 3))
+            out_.append((f_, cab_pt(f_, dx_, dy_, dz_)))
+        return out_
+    cam_offs = [(T_DEP - 9, -0.85, -0.55, 0.28), (T_DEP + 60, 0.10, 0.62, 0.16), (last, 0.10, 0.62, 0.16)]
+    tgt_offs = [(T_DEP - 9, 0.0, 0.0, 0.14), (T_DEP + 60, 0.0, -0.07, 0.14), (last, 0.0, -0.07, 0.14)]
+    add_shot(scene, col_cams, "15_Depart", T_DEP - 9, follow(cam_offs), follow(tgt_offs), lens=30, fstop=4, seed=55, name="S04_15_Depart", **K)
+    cab_pts = []
+    for f_ in range(T_DEP - 6, last + 1, 3):
+        q_ = cab_xyz(f_)
+        cab_pts.append((q_.x, q_.y, q_.z + 0.445))
+    def lane_grip_z(y_):
+        s_ = d0 + (y_ - L0y)
+        w_ = sm_(min(1.0, s_ / 1.2))
+        return STAT.z + w_ * max(0.05 * s_, foot_top(GONDOLA_X, y_) + 0.03 - STAT.z) + 0.445
+    yb_ = cab_pts[-1][1]
+    for y_ in (L0y + 4.5, L0y + 6.5):
+        if y_ > yb_ + 0.05:
+            cab_pts.append((GONDOLA_X, y_, lane_grip_z(y_)))
+    y_t = L0y + 6.5
+    z_t = lane_grip_z(y_t)
+    cab_pts.append((GONDOLA_X, y_t + 1.0, z_t - 0.5))
+    cab_pts.append((GONDOLA_X, y_t + 2.5, z_t - 1.25))
+    cur_ = bpy.data.curves.new("S04_Gondola_Cable_Curve", 'CURVE')
+    cur_.dimensions = '3D'
+    cur_.bevel_depth = 0.0030
+    cur_.bevel_resolution = 2
+    spl_ = cur_.splines.new('POLY')
+    spl_.points.add(len(cab_pts) - 1)
+    for k_, (x_, y_, z_) in enumerate(cab_pts):
+        spl_.points[k_].co = (x_, y_, z_, 1.0)
+    cab_obj = bpy.data.objects.new("S04_Gondola_Cable", cur_)
+    col_env.objects.link(cab_obj)
+    cab_obj.data.materials.append(get_matte_material("Mat_Cable_S04", (0.07, 0.07, 0.08), rough=0.4, metallic=0.8))
+    for k_, ty in enumerate((L0y, L0y + 3.0, L0y + 6.5)):
+        zc_ = lane_grip_z(ty)
+        zg_ = ground.z(GONDOLA_X, ty, default=0.0)
+        h_ = zc_ - zg_ + 0.016
+        if h_ < 0.10:
+            continue
+        build_lift_tower(col_env, f"S04_Gondola_Tower_{k_}", (GONDOLA_X, ty, zg_ - 0.01), h_, masts=(-0.42, 0.42), sheaves=(0.0,))
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
     return scene

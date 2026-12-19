@@ -509,7 +509,7 @@ def build_backdrop_row(col, name, x, y0, y1, side=1, heights=(0.9, 1.3), seed=1,
         uv = bm.loops.layers.uv.verify()
         _box_to_bm(bm, (side * depth * 0.5, 0, h * 0.5), (depth, w - gap, h), 0)
         _box_to_bm(bm, (side * depth * 0.5, 0, h + 0.008), (depth + 0.02, w - gap + 0.02, 0.016), 2)
-        fx = -side * 0.0015
+        fx = -side * 0.01
         vs = [bm.verts.new(p) for p in ((fx, -(w - gap) * 0.5, 0.01), (fx, (w - gap) * 0.5, 0.01),
                                         (fx, (w - gap) * 0.5, h), (fx, -(w - gap) * 0.5, h))]
         f = bm.faces.new(vs if side > 0 else vs[::-1])

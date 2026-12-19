@@ -90,7 +90,7 @@ def snow_drift(collection, name, center, length, width, height, ground_z=0.0, ro
         gz = np.array([[ground.z(X[j, i], Y[j, i], default=ground_z) for i in range(nu)] for j in range(nv)])
     else:
         gz = np.full_like(h, ground_z)
-    Z = gz + h - 0.0025          # rim sinks slightly: no gap against the ground
+    Z = gz + h - 0.006
     return _mesh_from_grid(name, X, Y, Z, collection, material)
 
 

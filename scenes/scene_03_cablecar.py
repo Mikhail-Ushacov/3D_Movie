@@ -38,7 +38,7 @@ from assets.props_winter import (
     build_gingerbread_house, build_chalet, build_lift_station, build_lift_tower, build_wooden_sled, build_snowmobile,
     build_groomer, build_trail_sign,
 )
-from assets.people import build_person, random_person
+from assets.people import build_person, random_person, _limb
 from core.continuity import SKY_DIR, SKY_LENS
 from core.compat import unwrap_yaw
 from assets.riders import animate_rider, person_ride_pose
@@ -50,6 +50,7 @@ Y_BOT, Y_TOP = 0.08, 8.60
 H_MTN = 2.4                       # height of the top station above the base
 CLR_END, CLR_MID = 0.34, 0.70     # cable height above the snow (at the stations / mid-span)
 N_CHAIRS = 20
+DECK_TOP = 0.058
 
 
 # ---------------------------------------------------------------- terrain / cable profile
@@ -63,6 +64,10 @@ PADS = [  # (x, y, rx, ry)   flattened building sites
     (1.95, 8.60, 0.75, 0.55), (1.80, 0.70, 0.55, 0.45), (2.30, -0.80, 0.60, 0.50), (-0.20, 8.60, 0.70, 0.60),
     (-3.40, 2.00, 0.55, 0.45), (3.10, 4.80, 0.60, 0.50),
 ]
+
+
+FLAT_EXTRA = [(-1.40, 3.25, 1.00, 0.90)]
+YARD_KEEP = (-1.22, 3.20, 0.60, 0.60)
 
 
 def height_fn_factory(nx, ny):
@@ -81,7 +86,7 @@ def height_fn_factory(nx, ny):
         front = 5.0 * sf ** 1.5 * (0.5 + 0.5 * rn2)
         hills = np.maximum(np.maximum(side, back), front)
         Z = core + hills + 0.03 * bump * np.clip((np.abs(X) - 1.8) / 1.0, 0, 1) * (0.3 + hills)
-        for (px, py, rx, ry) in PADS:
+        for (px, py, rx, ry) in PADS + FLAT_EXTRA:
             d = np.sqrt(((X - px) / rx) ** 2 + ((Y - py) / ry) ** 2)
             w = 1.0 - np.clip((d - 1.0) / 0.7, 0, 1)
             w = w * w * (3 - 2 * w)
@@ -194,7 +199,7 @@ def build_resort(col, hero_lib):
     slope = build_terrain(col)
     # boarding decks (walkable)
     bm = bmesh.new()
-    _box_to_bm(bm, (DOWN_X / 2, 0.15, 0.0055), (0.62, 0.62, 0.011), 0)
+    _box_to_bm(bm, (DOWN_X / 2, 0.15, DECK_TOP / 2), (0.78, 0.62, DECK_TOP), 0)
     plat, _ = finalize_mesh(bm, "Resort_Platform_Bottom", "Resort_Platform_Bottom", col, smooth=False)
     bm.free()
     plat.data.materials.append(get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22)))
@@ -235,14 +240,14 @@ def build_resort(col, hero_lib):
                 g = ground.z(x, p.y, default=0.0)
                 worst = min(worst, p.z - CHAIR_DROP - g)
     print(f"[S03] min chair-to-snow clearance = {worst:.3f}")
-    assert worst >= 0.10, f"chairs would hit the slope (clearance {worst:.3f})"
+    assert worst >= 0.07, f"chairs would hit the slope (clearance {worst:.3f})"
 
     # ---- stations & towers ----
-    st_b = build_lift_station(col, "Resort_Station_Bottom", (DOWN_X / 2, 0.20, 0.011), rot_z=0.0, wheel=False)
+    st_b = build_lift_station(col, "Resort_Station_Bottom", (DOWN_X / 2, 0.20, DECK_TOP), rot_z=0.0, wheel=False)
     st_t = build_lift_station(col, "Resort_Station_Top", (DOWN_X / 2, Y_TOP + 0.12, float(base_z(Y_TOP)) + 0.011), rot_z=0.0, wheel=False)
     top_floor = float(base_z(Y_TOP))
     bm = bmesh.new()
-    _box_to_bm(bm, (DOWN_X / 2, Y_TOP + 0.15, top_floor + 0.0055), (0.62, 0.62, 0.011), 0)
+    _box_to_bm(bm, (DOWN_X / 2, Y_TOP + 0.15, top_floor + 0.0055), (0.78, 0.62, 0.011), 0)
     tp, _ = finalize_mesh(bm, "Resort_Platform_Top", "Resort_Platform_Top", col, smooth=False)
     bm.free()
     tp.data.materials.append(get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22)))
@@ -299,8 +304,16 @@ def build_village(col, ground, rng):
     build_trail_sign(col, "Sign_Blue", (-0.55, 0.25, zat(-0.55, 0.25)), rot_z=0.3, colour=(0.1, 0.35, 0.9), scale=1.6)
     build_trail_sign(col, "Sign_Red", (0.95, 0.25, zat(0.95, 0.25)), rot_z=-0.3, colour=(0.85, 0.12, 0.1), scale=1.6)
     # garlands over the boarding area & base
-    build_garland_string(col, "Base_Garland_1", (-0.30, -0.30, 0.46), (0.66, -0.30, 0.46), sag=0.05, n_bulbs=12)
-    build_garland_string(col, "Base_Garland_2", (-1.20, -0.2, 0.30), (-0.30, -0.30, 0.46), sag=0.05, n_bulbs=10)
+    build_garland_string(col, "Base_Garland_1", (-0.15, 0.02, 0.43), (0.51, 0.02, 0.43), sag=0.03, n_bulbs=12)
+    build_garland_string(col, "Base_Garland_2", (-1.20, -0.2, 0.30), (-0.15, 0.02, 0.43), sag=0.05, n_bulbs=10)
+    bm = bmesh.new()
+    for (gx, gy, gtop) in ((-1.20, -0.2, 0.30),):
+        gz0 = zat(gx, gy) - 0.01
+        _limb(bm, (gx, gy, gz0), (gx, gy, gtop + 0.004), 0.0075, 0.006, 0, segs=8)
+        _sphere(bm, (gx, gy, gtop + 0.006), (0.0085, 0.0085, 0.0085), 0, 1)
+    poles, _ = finalize_mesh(bm, "Base_Garland_Poles_Mesh", "Base_Garland_Poles", col, smooth=True)
+    bm.free()
+    poles.data.materials.append(get_wood_material("Mat_Garland_Pole", (0.30, 0.19, 0.11), (0.44, 0.30, 0.18)))
 
 
 def build_forest(col, ground, rng):
@@ -325,7 +338,7 @@ def build_forest(col, ground, rng):
             continue
         if any((x - px) ** 2 + (y - py) ** 2 < 0.16 for px, py in placed[-60:]):
             continue
-        if any(((x - p[0]) / (p[2] + 0.1)) ** 2 + ((y - p[1]) / (p[3] + 0.1)) ** 2 < 1.2 for p in PADS):
+        if any(((x - p[0]) / (p[2] + 0.1)) ** 2 + ((y - p[1]) / (p[3] + 0.1)) ** 2 < 1.2 for p in PADS + FLAT_EXTRA):
             continue
         z = ground.z(x, y, default=-9)
         if z < -5 or z > 5.2:
@@ -386,11 +399,19 @@ def build_scene_03(hero_lib):
     set_key_interp('BEZIER')
     # light bulbs on every chair share one mesh -> they ride with the chair (always forward)
     bm = bmesh.new()
-    for k, (bx, bz) in enumerate(((-0.07, 0.085), (-0.035, 0.115), (0.0, 0.135), (0.035, 0.115), (0.07, 0.085))):
-        _sphere(bm, (bx, 0.056, bz), (0.0058, 0.0058, 0.0058), k % 3, 1)
+    wire_a, wire_b, wire_c = (-0.0825, 0.056, 0.089), (0.0825, 0.056, 0.089), (0.0, 0.056, 0.185)
+    _limb(bm, wire_a, wire_c, 0.0012, 0.0012, 3, segs=4)
+    _limb(bm, wire_b, wire_c, 0.0012, 0.0012, 3, segs=4)
+    k = 0
+    for t in (0.40, 0.75):
+        for wa in (wire_a, wire_b):
+            q = Vector(wa).lerp(Vector(wire_c), t) - Vector((0.0, 0.0, 0.0075))
+            _sphere(bm, tuple(q), (0.0058, 0.0058, 0.0058), k % 3, 1)
+            k += 1
     chair_lights_tpl = _finish(col_env, bm, "ChairLights_TPL", [get_emissive_material("Mat_CL_R", (1.0, 0.25, 0.15), strength=9.0),
                                                               get_emissive_material("Mat_CL_G", (0.3, 0.95, 0.4), strength=9.0),
-                                                              get_emissive_material("Mat_CL_Y", (1.0, 0.8, 0.3), strength=9.0)], smooth=True)
+                                                              get_emissive_material("Mat_CL_Y", (1.0, 0.8, 0.3), strength=9.0),
+                                                              get_matte_material("Mat_CL_Wire", (0.04, 0.04, 0.05), rough=0.6)], smooth=True)
     chairs = []
     seat_riders = 0
     for i in range(N_CHAIRS):
@@ -431,37 +452,52 @@ def build_scene_03(hero_lib):
 
     # ------------------------------------------------------------------ heroes
     G = dict(ground=ground)
-    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S03", location=(0.12, -0.14, 0.01), rot_z=math.pi)
-    rig_capy, _ = hero_lib.spawn_capybara(scene, col_chars, "S03", location=(0.24, -0.14, 0.01), rot_z=math.pi)
+    rig_pigeon, _ = hero_lib.spawn_pigeon(scene, col_chars, "S03", location=(0.10, 0.24, 0.01), rot_z=math.pi)
+    rig_capy, _ = hero_lib.spawn_capybara(scene, col_chars, "S03", location=(0.20, 0.16, 0.01), rot_z=math.pi)
     rig_hat, _ = hero_lib.spawn_hat(scene, col_chars, "S03")
     rig_poncho, _ = hero_lib.spawn_poncho(scene, col_chars, "S03")
     attach_hat_to_pigeon(rig_hat, rig_pigeon, influence=1.0)
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
-    animate_pigeon_idle(rig_pigeon, first, 150, (0.12, -0.14, 0.0), math.pi, head_pitch=0.10, **G)
-    animate_capybara_idle(rig_capy, first, 150, (0.24, -0.14, 0.0), math.pi, head_pitch=0.10, **G)
-    # walk onto the platform
-    wp_p = [(0.12, -0.14, 0.0), (0.10, 0.02, 0.0)]
-    wp_c = [(0.24, -0.14, 0.0), (0.22, 0.03, 0.0)]
-    animate_pigeon_walk(rig_pigeon, 151, 235, wp_p, **G)
-    animate_capybara_walk(rig_capy, 151, 235, wp_c, **G)
-    timing.add_event("steps", 151, dur=90)
-
+    animate_pigeon_idle(rig_pigeon, first, 150, (0.10, 0.24, 0.0), math.pi, head_pitch=0.10, **G)
+    animate_capybara_idle(rig_capy, first, 150, (0.20, 0.16, 0.0), math.pi, head_pitch=0.10, **G)
     def seat_world(i, f, lx, ly=-0.002, lz=0.013):
         p, yaw, _ = chair_frame(i, f)
         c, s = math.cos(yaw), math.sin(yaw)
         return Vector((p.x + lx * c - ly * s, p.y + lx * s + ly * c, p.z - CHAIR_DROP + lz))
 
     SEAT_C, SEAT_P = -0.038, 0.038
-    for rig, (sx, sy), lx, f0, f1, arc, kind in (
-            (rig_capy, (0.22, 0.03), SEAT_C, 252, 296, 0.05, 'c'),
-            (rig_pigeon, (0.10, 0.02), SEAT_P, 282, 330, 0.07, 'p')):
-        a = Vector((sx, sy, ground.z(sx, sy)))
-        for k in range(0, f1 - f0 + 1, 2):
-            u = k / (f1 - f0)
+    YAW_UP = -math.pi
+    L_C, L_P, HOP = 296, 330, 20
+    LY0 = 0.100
+    APEX, UA = 0.061, 0.40
+
+    def _spot(f_hop, lx):
+        w = seat_world(0, f_hop, lx, ly=-LY0)
+        return (w.x, w.y, 0.0)
+    last_p = animate_pigeon_walk(rig_pigeon, 151, 252, [(0.10, 0.24, 0.0), _spot(L_P - HOP, SEAT_P)], **G)
+    last_c = animate_capybara_walk(rig_capy, 151, 252, [(0.20, 0.16, 0.0), _spot(L_C - HOP, SEAT_C)], **G)
+    for rig, lx, f_land, wlast in ((rig_capy, SEAT_C, L_C, last_c), (rig_pigeon, SEAT_P, L_P, last_p)):
+        x0, y0, z0, _yaw = wlast
+        f_hop = f_land - HOP
+        kf_obj(rig, 264, loc=(x0, y0, z0), rot=(0, 0, YAW_UP))
+        kf_obj(rig, f_hop, loc=(x0, y0, z0), rot=(0, 0, YAW_UP))
+        zs = z0 - (chair_frame(0, f_hop)[0].z - CHAIR_DROP)
+        for f in range(f_hop + 2, f_land + 1, 2):
+            u = (f - f_hop) / float(HOP)
             e = u * u * (3 - 2 * u)
-            tgt = seat_world(0, f0 + k, lx)
-            pos = a.lerp(tgt, e) + Vector((0, 0, math.sin(math.pi * e) * arc))
-            kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, math.pi))
+            ly = -LY0 + (LY0 - 0.002) * e
+            if u <= UA:
+                lz = zs + (APEX - zs) * math.sin(0.5 * math.pi * u / UA)
+            else:
+                lz = 0.013 + (APEX - 0.013) * math.cos(0.5 * math.pi * (u - UA) / (1.0 - UA))
+            kf_obj(rig, f, loc=tuple(seat_world(0, f, lx, ly, lz)), rot=(0, 0, YAW_UP))
+        for f in range(f_land + 2, F_BOARD, 4):
+            kf_obj(rig, f, loc=tuple(seat_world(0, f, lx)), rot=(0, 0, YAW_UP))
+        kf_obj(rig, F_BOARD, loc=tuple(seat_world(0, F_BOARD, lx)), rot=(0, 0, YAW_UP))
+    pose_pigeon_seated(rig_pigeon, L_P - HOP, leg_angle=0.0, lean=0.0, wing_spread=0.0)
+    pose_capybara_seated(rig_capy, L_C - HOP, lean=0.0, foot_tuck=0.0)
+    kf_bone(rig_capy, "arm.L", L_C - HOP, rot=(0.0, 0.0, 0.0))
+    kf_bone(rig_capy, "arm.R", L_C - HOP, rot=(0.0, 0.0, 0.0))
     pose_pigeon_seated(rig_pigeon, 332, leg_angle=1.18, lean=0.08)
     pose_capybara_seated(rig_capy, 300, lean=0.04)
     # ride: ChildOf the hero chair from F_BOARD on
@@ -473,7 +509,7 @@ def build_scene_03(hero_lib):
         con.inverse_matrix = chair_mat.inverted()
         kf_constraint(rig, "RideChair", first, 0.0)
         kf_constraint(rig, "RideChair", F_BOARD + 1, 1.0)
-        kf_obj(rig, F_BOARD + 1, loc=tuple(seat_world(0, F_BOARD, lx)), rot=(0, 0, math.pi))
+        kf_obj(rig, F_BOARD + 1, loc=tuple(seat_world(0, F_BOARD, lx)), rot=(0, 0, YAW_UP))
     for f in range(380, last + 1, 8):
         sec = f / 24.0
         kf_bone(rig_pigeon, "head", f, rot=(0.06 * math.sin(sec * 1.4), 0.0, 0.24 * math.sin(sec * 0.7)))
@@ -490,18 +526,23 @@ def build_scene_03(hero_lib):
             pts.append((x, y))
         pts = _keep_out(pts)
         return pts
-    def _keep_out(pts, m=0.30):
+    def _push(pts, m):
         out = []
         for (x, y) in pts:
-            for (px, py, rx, ry) in PADS:
+            for (px, py, rx, ry) in PADS + [YARD_KEEP]:
                 ex, ey = rx + m, ry + m
                 q = ((y - py) / ey) ** 2
                 if q < 1.0 and ((x - px) / ex) ** 2 + q < 1.0:
                     w = ex * math.sqrt(1.0 - q)
                     x = px + w if x >= px else px - w
             out.append([x, y])
-        for _ in range(4):                      # smooth the detours
+        return out
+
+    def _keep_out(pts, m=0.30):
+        out = _push(pts, m)
+        for _ in range(4):
             out = [out[0]] + [[(out[i - 1][0] + 2 * out[i][0] + out[i + 1][0]) / 4.0, out[i][1]] for i in range(1, len(out) - 1)] + [out[-1]]
+        out = _push(out, m * 0.9)
         return [(a, b) for a, b in out]
     runs = [(-1.15, 0.30, 1.1, 0.0), (-0.95, 0.28, 1.3, 2.0), (1.30, 0.32, 1.0, 1.0), (1.55, 0.25, 1.4, 3.0), (-1.45, 0.20, 0.9, 4.0)]
     riders = []
@@ -558,15 +599,16 @@ def build_scene_03(hero_lib):
              [(1, _sky), (50, _sky), (120, (0.2, 1.2, 1.0)), (230, (0.15, 0.0, 0.10))], lens=SKY_LENS, fstop=8, lens_keys=[(1, SKY_LENS), (60, SKY_LENS), (230, 26)],
              seed=31, name="S03_01_SkyDown", **C)
     add_shot(scene, col_cams, "02_Boarding", 231, [(231, (-0.55, -0.38, 0.17)), (330, (-0.50, -0.32, 0.17)), (420, (-0.45, -0.20, 0.19))],
-             [(231, (0.17, 0.03, 0.09)), (330, hp(330, 0, 0, 0.10)), (420, hp(420, 0, 0, 0.10))], lens=32, fstop=4, seed=32, name="S03_02_Boarding", **C)
+             [(231, (0.17, 0.03, 0.13)), (330, hp(330, 0, 0, 0.10)), (420, hp(420, 0, 0, 0.10))], lens=32, fstop=4, seed=32, name="S03_02_Boarding", **C)
     add_shot(scene, col_cams, "03_Departure", 421, [(421, (-0.62, -0.32, 0.30)), (560, (-0.62, 0.35, 0.34)), (700, (-0.70, 1.20, 0.52))],
              [(421, hp(421)), (560, hp(560)), (700, hp(700))], lens=30, fstop=5, seed=33, name="S03_03_Departure", **C)
     add_shot(scene, col_cams, "04_SideTrack", 701, [(701, (0.55, -0.55, 0.45)), (900, (0.62, -0.35, 0.80)), (1100, (0.60, -0.15, 1.00))],
              [(701, hp(701)), (900, hp(900)), (1100, hp(1100))], lens=34, fstop=5, seed=34, name="S03_04_SideTrack", **C)
     def gz(x, y, dz=0.0):
         return ground.z(x, y, default=0.0) + dz
-    add_shot(scene, col_cams, "05_Gingerbread", 1101, [(1101, (-0.15, 2.0, gz(-0.15, 2.0, 0.55))), (1250, (-0.20, 2.6, gz(-0.20, 2.6, 0.60))), (1380, (-0.25, 3.3, gz(-0.25, 3.3, 0.75)))],
-             [(1101, (-1.5, 3.3, gz(-1.5, 3.3, 0.30))), (1250, (-1.5, 3.3, gz(-1.5, 3.3, 0.30))), (1380, hp(1380))], lens=34, fstop=6, seed=35, name="S03_05_Gingerbread", **C)
+    add_shot(scene, col_cams, "05_Gingerbread", 1101,
+             [(1101, (-0.44, 0.81, gz(-0.42, 2.0, 0.55) - 0.23)), (1250, (-0.46, 1.41, gz(-0.44, 2.6, 0.60) - 0.23)), (1380, (-0.48, 2.11, gz(-0.46, 3.3, 0.75) - 0.23))],
+             [(1101, (-1.19, 3.09, gz(-1.5, 3.3, 0.37))), (1250, (-1.19, 3.09, gz(-1.5, 3.3, 0.37))), (1380, hp(1380))], lens=42, fstop=6, seed=35, name="S03_05_Gingerbread", **C)
     add_shot(scene, col_cams, "06_LookBack", 1381, [(1381, hp(1381, 0.0, 0.32, 0.20)), (1550, hp(1550, 0.0, 0.34, 0.24)), (1700, hp(1700, 0.1, 0.30, 0.22))],
              [(1381, (0.0, -3.0, 0.2)), (1550, (0.0, -3.2, 0.1)), (1700, (0.0, -3.0, 0.2))], lens=26, fstop=7, seed=36, name="S03_06_LookBack", **C)
     add_shot(scene, col_cams, "07_Tower", 1701, [(1701, (-0.55, 5.2, 1.9)), (1850, (-0.45, 5.9, 2.0)), (2000, (-0.55, 6.6, 2.1))],

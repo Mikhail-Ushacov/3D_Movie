@@ -34,10 +34,11 @@ def add_transitions(master, coll, strips):
         if x <= 0:
             continue
         made, last_exc = False, None
-        for kw in ({"length": x}, {"frame_end": st1 + x}):
+        for kw in ({"frame_end": st1 + x, "seq1": s0, "seq2": s1},
+                   {"length": x, "input1": s0, "input2": s1}):
             try:
                 coll.new_effect(name=f"Xfade_{n0}_{n1}", type='GAMMA_CROSS', channel=3,
-                                frame_start=st1, input1=s0, input2=s1, **kw)
+                                frame_start=st1, **kw)
                 made = True
                 break
             except Exception as exc:

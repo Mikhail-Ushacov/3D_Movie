@@ -1,6 +1,7 @@
 """Render the whole film to MP4.  Usage (normal Python 3, not inside Blender):
 
     py -3 render_film.py                       # final quality, all scenes -> render/winter_film.mp4
+    py -3 render_film.py --quality draft       # review cut: 640x360, no ray tracing/shadows, JPEG -> render/winter_film_draft.mp4
     py -3 render_film.py --quality preview     # check (half resolution, 16 samples)
     py -3 render_film.py --quality fast --workers 2            # QUICK LOOK: half res, 8 samples, no ray tracing / motion blur / bloom
     py -3 render_film.py --quality fast --workers 2 --step 2   # same, every 2nd frame (12 fps look) - twice as fast again
@@ -45,7 +46,7 @@ def find_blender():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--quality", choices=["preview", "final", "fast"], default="final")
+    ap.add_argument("--quality", choices=["draft", "preview", "final", "fast"], default="final")
     ap.add_argument("--scenes", default="", help="e.g. 1,4,6 (default: all)")
     ap.add_argument("--blend", default=os.path.join(HERE, "film.blend"))
     ap.add_argument("--out", default="")
@@ -60,6 +61,7 @@ def main():
     sub = "frames" if a.quality == "final" else f"frames_{a.quality}"
     out = a.out or os.path.join(HERE, "render", "winter_film.mp4" if a.quality == "final" else f"winter_film_{a.quality}.mp4")
     frames_dir = os.path.join(HERE, "render", sub)
+    ext = "jpg" if a.quality == "draft" else "png"
     base = [find_blender(), "-b", a.blend, "--python", os.path.join(HERE, "tools", "render_worker.py"), "--",
             "--quality", a.quality, "--out", os.path.abspath(out), "--frames", frames_dir, "--step", str(max(1, a.step))]
     if a.range:
@@ -94,7 +96,7 @@ def main():
         print(f"[render_film] scene {n} done, {time.time() - t0:.0f}s since start")
     if len(names) < 6 and not a.range:
         full = all(os.path.isdir(os.path.join(frames_dir, s)) and
-                   len([f for f in os.listdir(os.path.join(frames_dir, s)) if f.endswith(".png")]) >=
+                   len([f for f in os.listdir(os.path.join(frames_dir, s)) if f.endswith(ext)]) >=
                    len(range(1, timing.SCENE_FRAMES[s] + 1, max(1, a.step))) for s in timing.SCENES_ORDER)
         if not full:
             print("[render_film] partial render finished; MP4 not assembled (other scenes missing frames)")

@@ -141,7 +141,6 @@ def scene3(m):
     m.amb_item(S, "sfx/11_crowd_people/48", 1100, 2100, gain=-27, fi=5.0, fo=6.0, lp=2000, pan=-0.4)
     m.amb_item(S, "sfx/08_lift_gondola/01", 400, 2200, gain=-17, fi=8.0, fo=8.0, lp=320)           # lift machinery hum
 
-    m.sfx_item(S, FS + "01", 151, loop_to=241, gain=-12, fi=0.3, fo=0.5)
     m.sfx_item(S, "sfx/15_impacts_foley/10", 335, gain=-9, trim=(0.0, 1.4))                    # hopping onto the seat
     m.sfx_item(S, "sfx/05_doors/20", 345, gain=-6)                                              # safety bar
     m.sfx_item(S, "sfx/08_lift_gondola/08", 352, gain=-13)

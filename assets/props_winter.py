@@ -126,8 +126,8 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
     for sx in (-0.15, 0.15):
         _box_to_bm(bm, (sx, fy - 0.003, 0.120), (0.082, 0.008, 0.082), 1)
         _box_to_bm(bm, (sx, fy - 0.006, 0.120), (0.066, 0.008, 0.066), 4)
-        _box_to_bm(bm, (sx, fy - 0.008, 0.120), (0.066, 0.004, 0.008), 1)
-        _box_to_bm(bm, (sx, fy - 0.008, 0.120), (0.008, 0.004, 0.066), 1)
+        _box_to_bm(bm, (sx, fy - 0.011, 0.120), (0.066, 0.004, 0.008), 1)
+        _box_to_bm(bm, (sx, fy - 0.011, 0.120), (0.008, 0.004, 0.066), 1)
     for sy in (-0.09, 0.09):
         for sgn in (-1, 1):
             _box_to_bm(bm, (sgn * (W / 2 + 0.003), sy, 0.115), (0.008, 0.070, 0.070), 4)
@@ -183,11 +183,11 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
 
 
 # ------------------------------------------------------------------ chalets / huts
-def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, sign=None, seed=1, mat_wall=(0.40, 0.24, 0.13), fdn=0.08):
+def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, sign=None, seed=1, mat_wall=(0.40, 0.24, 0.13), fdn=0.08, base_mat=6, drop=0.0, sign_extra=False):
     """Alpine timber chalet with overhanging gable roof (watertight), glowing windows, balcony, chimney."""
     bm = bmesh.new()
     _box_to_bm(bm, (0, 0, h / 2), (w, d, h), 0)
-    _box_to_bm(bm, (0, 0, (0.02 - fdn) / 2), (w + 0.04, d + 0.04, 0.02 + fdn), 6)
+    _box_to_bm(bm, (0, 0, (0.02 - fdn) / 2), (w + 0.04, d + 0.04, 0.02 + fdn), base_mat)
     z_r = _prism_roof(bm, 0.0, 0.0, h, w / 2 + 0.07, d / 2 + 0.07, 0.17, 0.026, 1, 1)
     _prism_roof(bm, 0.0, 0.0, h + 0.014, w / 2 + 0.06, d / 2 + 0.06, 0.17, 0.020, 2, 2)    # snow blanket
     fy = -d / 2
@@ -208,7 +208,7 @@ def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, s
             fg = bm.faces.new(vs_g[::-1] if flip else vs_g)
             fg.material_index = 0
     # porch: solid base from the ground to the door sill, posts stand on it and reach the roof underside
-    _box_to_bm(bm, (0, fy - 0.07, h * 0.11), (w * 0.9, 0.14, h * 0.22), 3)
+    _box_to_bm(bm, (0, fy - 0.07, h * 0.11 - drop / 2), (w * 0.9, 0.14, h * 0.22 + drop), 3)
     for sx in (-w * 0.42, w * 0.42):
         zt = _zi(sx) + 0.006
         _box_to_bm(bm, (sx, fy - 0.058, (h * 0.22 + zt) / 2), (0.014, 0.014, zt - h * 0.22), 3)
@@ -222,7 +222,7 @@ def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, s
     # log ends on the corners
     for sx in (-1, 1):
         for sy in (-1, 1):
-            _box_to_bm(bm, (sx * w / 2, sy * d / 2, h / 2), (0.020, 0.020, h), 3)
+            _box_to_bm(bm, (sx * w / 2, sy * d / 2, (h - 0.002) / 2), (0.020, 0.020, h - 0.002), 3)
     mats = [get_wood_material(f"Mat_Chalet_Wall_{int(mat_wall[0]*100)}", mat_wall, tuple(min(1.0, c * 1.4) for c in mat_wall), grain_scale=40.0),
             get_matte_material("Mat_Chalet_Roof", (0.22, 0.14, 0.10), rough=0.7, bump_str=0.3),
             get_snow_material(),
@@ -234,7 +234,7 @@ def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, s
     if sign:
         from assets.props_shared import paint_sign_texture
         from core.materials import get_image_material
-        simg = paint_sign_texture(f"Tex_Sign_{name}", (0.45, 0.10, 0.08), (0.98, 0.92, 0.7), sign, scale_px=6)
+        simg = paint_sign_texture(f"Tex_Sign_{name}", (0.45, 0.10, 0.08), (0.98, 0.92, 0.7), sign, scale_px=6, extra=sign_extra)
         bs = bmesh.new()
         uv = bs.loops.layers.uv.verify()
         sw, sh = 0.17, 0.045
@@ -252,12 +252,11 @@ def build_chalet(col, name, loc, rot_z=0.0, w=0.60, d=0.40, h=0.22, scale=1.0, s
 def build_lift_station(col, name, loc, rot_z=0.0, scale=1.0, wheel=True):
     """Chairlift station: platform, roofed shelter, bull-wheel.  Local: lift line along +Y, loading side faces +X."""
     bm = bmesh.new()
-    _box_to_bm(bm, (0, 0, 0.0055), (0.62, 0.50, 0.011), 0)
-    for sx in (-0.26, 0.26):
+    for sx in (-0.33, 0.33):
         for sy in (-0.18, 0.18):
-            _box_to_bm(bm, (sx, sy, 0.23), (0.024, 0.024, 0.44), 1)
-    z_r = _prism_roof(bm, 0.0, 0.0, 0.46, 0.36, 0.27, 0.07, 0.020, 2, 1)
-    _box_to_bm(bm, (0, 0, 0.455), (0.62, 0.50, 0.020), 1)
+            _box_to_bm(bm, (sx, sy, 0.21), (0.024, 0.024, 0.48), 1)
+    z_r = _prism_roof(bm, 0.0, 0.0, 0.46, 0.44, 0.27, 0.07, 0.020, 2, 1)
+    _box_to_bm(bm, (0, 0, 0.455), (0.80, 0.50, 0.020), 1)
     if wheel:
         ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=24, radius1=0.10, radius2=0.10, depth=0.03)
         for v in ret["verts"]:
@@ -453,49 +452,205 @@ def build_trail_sign(col, name, loc, rot_z=0.0, colour=(0.1, 0.35, 0.9), scale=1
 
 # ------------------------------------------------------------------ Christmas market
 def build_market_stall(col, name, loc, rot_z=0.0, scale=1.0, kind="sweets", seed=1):
-    """Wooden market booth with striped awning, counter, goods and string lights.  Facade faces -Y."""
-    rng = random.Random(seed)
     bm = bmesh.new()
     W, D, H = 0.34, 0.22, 0.20
+    ROOF = [(0.18, 0.40, 0.22), (0.55, 0.12, 0.10), (0.14, 0.22, 0.42), (0.36, 0.24, 0.14), (0.30, 0.32, 0.36)]
+    WOOD = [((0.38, 0.22, 0.12), (0.55, 0.34, 0.20)), ((0.26, 0.15, 0.08), (0.42, 0.26, 0.14)),
+            ((0.58, 0.42, 0.24), (0.74, 0.58, 0.36)), ((0.40, 0.38, 0.34), (0.55, 0.52, 0.47))]
+    AWN = [((0.82, 0.10, 0.10), (0.95, 0.95, 0.95)), ((0.12, 0.50, 0.28), (0.96, 0.93, 0.82)),
+           ((0.14, 0.30, 0.62), (0.95, 0.95, 0.95)), ((0.95, 0.72, 0.16), (0.45, 0.22, 0.10)),
+           ((0.55, 0.12, 0.42), (0.96, 0.86, 0.60))]
+    COUNTER = [(0.55, 0.12, 0.10), (0.14, 0.36, 0.22), (0.12, 0.22, 0.44), (0.42, 0.26, 0.12), (0.30, 0.30, 0.34)]
+    SIGN = [(0.82, 0.10, 0.10), (0.14, 0.40, 0.24), (0.14, 0.30, 0.62), (0.96, 0.92, 0.80)]
+    ri = seed % 5
+    wi = (seed * 3) % 4
+    ai = (seed * 2) % 5
+    ci = (seed * 2 + 1) % 5
+    si = (seed + 1) % 4
+    gable = ("window", "boards", "plain")[seed % 3]
+    shelves = (0.090, 0.150) if seed % 2 == 0 else (0.125,)
+    round_sign = (seed % 3 == 2)
+    side_windows = (seed % 2 == 0)
+    snow_ridge = (seed % 3 == 1)
+    left_kind = (seed * 7) % 5
+    right_kind = (seed * 3 + 1) % 4
+    wood_d, wood_l = WOOD[wi]
+    awn_a, awn_b = AWN[ai]
+
     for sx in (-W / 2, W / 2):
         for sy in (-D / 2, D / 2):
             _box_to_bm(bm, (sx, sy, H / 2), (0.014, 0.014, H), 0)
     _box_to_bm(bm, (0, D / 2, H / 2), (W, 0.010, H), 0)                         # back wall
     for sx in (-W / 2, W / 2):
         _box_to_bm(bm, (sx, 0, H / 2), (0.010, D, H), 0)
+        if side_windows:
+            _box_to_bm(bm, (sx + math.copysign(0.0075, sx), 0, 0.120), (0.004, 0.072, 0.066), 10)
+            _box_to_bm(bm, (sx + math.copysign(0.0095, sx), 0, 0.120), (0.002, 0.056, 0.052), 9)
+        else:
+            for z in (0.045, 0.095, 0.145):
+                _box_to_bm(bm, (sx + math.copysign(0.0035, sx), 0, z), (0.003, D - 0.02, 0.003), 10)
+    def _gable(yc, mat):
+        pts = [(-W / 2, H - 0.004), (W / 2, H - 0.004), (0.0, H + 0.067)]
+        vb = [bm.verts.new((x, yc - 0.005, z)) for x, z in pts]
+        va = [bm.verts.new((x, yc + 0.005, z)) for x, z in pts]
+        bm.faces.new(vb).material_index = mat
+        bm.faces.new(va[::-1]).material_index = mat
+        for i in range(3):
+            j = (i + 1) % 3
+            bm.faces.new([vb[i], vb[j], va[j], va[i]]).material_index = mat
+    _gable(-D / 2, 0)
+    _gable(D / 2, 0)
+    for yf in (-D / 2 - 0.006, D / 2 + 0.006):
+        if gable == "window":
+            _cyl(bm, (0, yf, H + 0.03), 0.018, 0.018, 0.004, 9, 14, axis='y')
+            for t in range(10):
+                a_ = 2 * math.pi * t / 10
+                _sphere(bm, (0.024 * math.cos(a_), yf, H + 0.03 + 0.024 * math.sin(a_)), (0.0045, 0.0045, 0.0045), 5, 1)
+        elif gable == "boards":
+            _box_to_bm(bm, (0, yf, H + 0.03), (0.012, 0.006, 0.05), 10)
+            _box_to_bm(bm, (0, yf, H + 0.035), (0.09, 0.006, 0.012), 10)
+    _box_to_bm(bm, (0, D / 2 - 0.012, 0.118), (W - 0.05, 0.003, 0.12), 9)
+    for z in shelves:
+        _box_to_bm(bm, (0, D / 2 - 0.040, z), (W - 0.03, 0.070, 0.005), 0)
+        for k in range(5):
+            x = -W / 2 + 0.05 + k * (W - 0.10) / 4
+            if z < 0.12:
+                _cyl(bm, (x, D / 2 - 0.040, z + 0.0100), 0.0075, 0.0075, 0.015, (5, 6, 8, 13, 3)[k], 10)
+            else:
+                _box_to_bm(bm, (x, D / 2 - 0.040, z + 0.0095), (0.016, 0.016, 0.014), (4, 12, 5, 12, 6)[k])
     _box_to_bm(bm, (0, -D / 2 + 0.02, 0.072), (W + 0.02, 0.045, 0.060), 1)      # counter front
+    _box_to_bm(bm, (0, -D / 2 + 0.02, 0.033), (W, 0.045, 0.018), 10)
     _box_to_bm(bm, (0, -D / 2 + 0.03, 0.104), (W + 0.03, 0.075, 0.010), 0)      # counter top
+    for sx in (-0.10, 0.0, 0.10):
+        _box_to_bm(bm, (sx, -D / 2 + 0.02 - 0.0235, 0.072), (0.030, 0.002, 0.040), 4)
     _box_to_bm(bm, (0, 0, 0.012), (W + 0.04, D + 0.04, 0.024), 0)               # floor
     z_r = _prism_roof(bm, 0.0, 0.0, H, W / 2 + 0.03, D / 2 + 0.05, 0.075, 0.012, 2, 2)
     _prism_roof(bm, 0.0, 0.0, H + 0.008, W / 2 + 0.025, D / 2 + 0.045, 0.075, 0.012, 7, 7)
-    # striped awning over the counter
+    if snow_ridge:
+        for yy in (-0.07, 0.0, 0.07):
+            _sphere(bm, (0, yy, H + 0.081), (0.035, 0.045, 0.012), 2, 1)
+    if round_sign:
+        _cyl(bm, (0, -D / 2 - 0.08, 0.185), 0.05, 0.05, 0.006, 14, 16, axis='y')
+        _sphere(bm, (0, -D / 2 - 0.085, 0.185), (0.008, 0.003, 0.008), 11, 1)
+        chain_x, chain_top, chain_bot = 0.04, 0.2429, 0.215
+    else:
+        _box_to_bm(bm, (0, -D / 2 - 0.08, 0.19), (0.13, 0.006, 0.026), 14)
+        _sphere(bm, (0, -D / 2 - 0.085, 0.19), (0.008, 0.003, 0.008), 11, 1)
+        chain_x, chain_top, chain_bot = 0.06, 0.238, 0.203
+    for sx in (-chain_x, chain_x):
+        _limb(bm, (sx, -D / 2 - 0.05, chain_top), (sx, -D / 2 - 0.08, chain_bot), 0.0013, 0.0013, 10, segs=4)
     n = 8
     for k in range(n):
         x0 = -W / 2 - 0.02 + (W + 0.04) * k / n
-        _box_to_bm(bm, (x0 + (W + 0.04) / n / 2, -D / 2 - 0.015, H - 0.012), ((W + 0.04) / n * 0.98, 0.075, 0.006), 3 if k % 2 == 0 else 4)
-    # goods
+        cx = x0 + (W + 0.04) / n / 2
+        _box_to_bm(bm, (cx, -D / 2 - 0.015, H - 0.012), ((W + 0.04) / n * 0.98, 0.075, 0.006), 3 if k % 2 == 0 else 4)
+        _box_to_bm(bm, (cx, -D / 2 - 0.0225, H - 0.018), ((W + 0.04) / n * 0.90, 0.004, 0.012), 3 if k % 2 == 0 else 4)
+    GZ = 0.109
     for k in range(7):
         x = -W / 2 + 0.035 + k * (W - 0.07) / 6
+        yg = -D / 2 + 0.03
         if kind == "sweets":
-            _gumdrop(bm, (x, -D / 2 + 0.03, 0.118), 0.011, (3, 5, 6, 8, 4)[k % 5], 0.8)
+            if k in (1, 5):
+                _candy_cane(bm, (x, yg, GZ), 0.02, 0.0035, 4, 3)
+            else:
+                _gumdrop(bm, (x, yg, GZ + 0.011 * 0.8), 0.011, (3, 5, 6, 8, 4)[k % 5], 0.8)
         elif kind == "wine":
-            _cyl(bm, (x, -D / 2 + 0.03, 0.118), 0.008, 0.007, 0.022, 3 if k % 2 else 4, 8)
+            _cyl(bm, (x, yg, GZ + 0.011), 0.008, 0.007, 0.022, 5 if k % 2 else 13, 8)
+            _cyl(bm, (x, yg, GZ + 0.024), 0.0035, 0.0035, 0.004, 11, 8)
         elif kind == "toys":
-            _box_to_bm(bm, (x, -D / 2 + 0.03, 0.118), (0.016, 0.016, 0.016), (3, 5, 6, 8, 4)[k % 5])
+            _box_to_bm(bm, (x, yg, GZ + 0.008), (0.018, 0.018, 0.016), 12)
+            _box_to_bm(bm, (x, yg, GZ + 0.017), (0.019, 0.004, 0.002), 3)
         else:
-            _sphere(bm, (x, -D / 2 + 0.03, 0.118), (0.011, 0.011, 0.011), (3, 5, 6, 8)[k % 4], 1)
-    mats = [get_wood_material("Mat_Stall_Wood", (0.38, 0.22, 0.12), (0.55, 0.34, 0.2)),
-            get_matte_material("Mat_Stall_Counter", (0.55, 0.12, 0.10), rough=0.6),
+            _sphere(bm, (x, yg, GZ + 0.011), (0.011, 0.011, 0.011), (3, 5, 6, 8)[k % 4], 1)
+    lx, ly = -0.22, -D / 2 - 0.035
+    if left_kind == 0:
+        _barrel(bm, (lx, ly, 0.0), 0.024, 0.027, 0.05)
+    elif left_kind == 1:
+        _barrel(bm, (lx, ly - 0.027, 0.0), 0.022, 0.025, 0.046)
+        _barrel(bm, (lx, ly + 0.027, 0.0), 0.022, 0.025, 0.046)
+    elif left_kind == 2:
+        _box_to_bm(bm, (lx, ly, 0.02), (0.068, 0.060, 0.040), 0)
+        _box_to_bm(bm, (lx, ly, 0.062), (0.062, 0.054, 0.040), 12)
+        _box_to_bm(bm, (lx, ly - 0.031, 0.02), (0.068, 0.004, 0.040), 10)
+    elif left_kind == 3:
+        for gx, gy, gz, gs in ((lx - 0.015, ly, 0.015, 0.030), (lx + 0.015, ly + 0.010, 0.013, 0.026), (lx, ly - 0.005, 0.042, 0.024)):
+            _box_to_bm(bm, (gx, gy, gz), (gs, gs, gs), 12)
+            _box_to_bm(bm, (gx, gy, gz + gs / 2 + 0.001), (gs + 0.002, 0.004, 0.002), 3)
+    else:
+        _cyl(bm, (lx - 0.005, ly, 0.022), 0.030, 0.026, 0.044, 0, 14)
+        _sphere(bm, (lx - 0.005, ly, 0.046), (0.028, 0.028, 0.012), 2, 1)
+    rx = 0.22
+    if right_kind == 0:
+        for (x_, z_) in ((rx - 0.0105, 0.0105), (rx + 0.0105, 0.0105), (rx, 0.0287), (rx + 0.021, 0.0287), (rx + 0.0105, 0.0469)):
+            _cyl(bm, (x_, 0.0, z_), 0.0105, 0.0105, 0.06, 0, 8, axis='y')
+    elif right_kind == 1:
+        _box_to_bm(bm, (rx - 0.01, -0.03, 0.025), (0.07, 0.06, 0.05), 0)
+        for ax_, ay_ in ((-0.018, -0.012), (0.018, -0.012), (-0.018, 0.012), (0.018, 0.012)):
+            _sphere(bm, (rx - 0.01 + ax_, -0.03 + ay_, 0.061), (0.011, 0.011, 0.011), 3, 1)
+    elif right_kind == 2:
+        for row in range(4):
+            for c in range(3):
+                _cyl(bm, (rx, -0.02 + c * 0.02 + (row % 2) * 0.01, 0.010 + row * 0.0173), 0.010, 0.010, 0.065, 0, 8, axis='x')
+    else:
+        _cyl(bm, (rx - 0.01, 0.04, 0.02), 0.030, 0.026, 0.040, 0, 14)
+        _cyl(bm, (rx - 0.01, 0.04, 0.040 + 0.045), 0.036, 0.004, 0.090, 5, 12)
+    mats = [get_wood_material(f"Mat_Stall_Wood_{wi}", wood_d, wood_l),
+            get_matte_material(f"Mat_Stall_Counter_{ci}", COUNTER[ci], rough=0.6),
             get_snow_material(),
-            get_matte_material("Mat_Stall_Red", (0.82, 0.10, 0.10), rough=0.55),
-            get_matte_material("Mat_White", (0.95, 0.95, 0.95), rough=0.6),
+            get_matte_material(f"Mat_Stall_AwnA_{ai}", awn_a, rough=0.55),
+            get_matte_material(f"Mat_Stall_AwnB_{ai}", awn_b, rough=0.6),
             get_matte_material("Mat_Candy_Green", (0.14, 0.62, 0.25), rough=0.28, coat=0.5),
             get_matte_material("Mat_Candy_Pink", (0.95, 0.45, 0.62), rough=0.28, coat=0.5),
-            get_matte_material("Mat_Stall_Roof", (0.18, 0.40, 0.22), rough=0.7),
-            get_matte_material("Mat_Candy_Yellow", (0.98, 0.82, 0.18), rough=0.28, coat=0.5)]
-    # mats indices used above: 0 wood,1 counter,2 snow,3 red,4 white,5 green,6 pink,7 roof green,8 yellow
+            get_matte_material(f"Mat_Stall_Roof_{ri}", ROOF[ri], rough=0.7),
+            get_matte_material("Mat_Candy_Yellow", (0.98, 0.82, 0.18), rough=0.28, coat=0.5),
+            get_emissive_material("Mat_Stall_Glow", (1.0, 0.70, 0.36), strength=3.0),
+            get_matte_material("Mat_Stall_Trim", (0.12, 0.07, 0.04), rough=0.6),
+            get_matte_material("Mat_Stall_Gold", (0.85, 0.62, 0.18), rough=0.3, metallic=0.9),
+            get_matte_material("Mat_Stall_Kraft", (0.62, 0.42, 0.22), rough=0.8),
+            get_matte_material("Mat_Stall_Amber", (0.80, 0.42, 0.10), rough=0.2, coat=0.5),
+            get_matte_material(f"Mat_Stall_Sign_{si}", SIGN[si], rough=0.6)]
     obj = _finish(col, bm, name, mats, loc=loc, rot=rot_z, scale=scale)
     return obj
+
+
+def _barrel(bm, base, r_bot, r_top, h):
+    bx, by, bz = base
+    _cyl(bm, (bx, by, bz + h / 2), r_bot, r_top, h, 0, 14)
+    for z in (bz + 0.010, bz + h - 0.010):
+        _cyl(bm, (bx, by, z), r_top + 0.0015, r_top + 0.0015, 0.004, 10, 14)
+
+
+def build_market_filler(col, name, loc, kind="crates", seed=1):
+    if kind == "snowman":
+        from assets.props_extra import build_snowman
+        return build_snowman(col, name, loc, rot=math.radians(seed * 37), scale=0.9)
+    bm = bmesh.new()
+    if kind == "crates":
+        _box_to_bm(bm, (0, 0, 0.060), (0.20, 0.16, 0.12), 0)
+        for z in (0.036, 0.084):
+            _box_to_bm(bm, (0, -0.081, z), (0.20, 0.004, 0.006), 10)
+        _box_to_bm(bm, (0.0, 0.0, 0.145), (0.17, 0.13, 0.05), 0)
+        for k, (ax_, ay_) in enumerate(((-0.05, 0.0), (0.04, 0.02), (0.0, -0.03))):
+            _sphere(bm, (ax_, ay_, 0.186), (0.016, 0.016, 0.016), 3 if k % 2 == 0 else 5, 1)
+    elif kind == "firewood":
+        for row, cnt in enumerate((3, 2, 1)):
+            for c in range(cnt):
+                y_ = (c - (cnt - 1) / 2) * 0.036
+                _cyl(bm, (0.0, y_, 0.018 + row * 0.0312), 0.018, 0.018, 0.20, 0, 10, axis='x')
+    elif kind == "cocoa":
+        _barrel(bm, (0.0, 0.0, 0.0), 0.06, 0.065, 0.13)
+        for k, (cx, cy) in enumerate(((-0.03, -0.03), (0.03, -0.03), (0.0, 0.03))):
+            _cyl(bm, (cx, cy, 0.13 + 0.02), 0.014, 0.012, 0.04, 4 if k % 2 == 0 else 7, 10)
+    mats = [get_wood_material("Mat_Filler_Wood", (0.38, 0.22, 0.12), (0.55, 0.34, 0.2)),
+            get_matte_material("Mat_Filler_Red", (0.82, 0.10, 0.10), rough=0.55),
+            get_snow_material(),
+            get_matte_material("Mat_Stall_Red", (0.82, 0.10, 0.10), rough=0.55),
+            get_matte_material("Mat_Candy_Green", (0.14, 0.62, 0.25), rough=0.28, coat=0.5),
+            get_matte_material("Mat_Candy_Green2", (0.14, 0.62, 0.25), rough=0.28, coat=0.5),
+            get_matte_material("Mat_Stall_Trim", (0.12, 0.07, 0.04), rough=0.6),
+            get_matte_material("Mat_Filler_Cup", (0.96, 0.95, 0.92), rough=0.5),
+            get_matte_material("Mat_Filler_Dark", (0.12, 0.07, 0.04), rough=0.6)]
+    return _finish(col, bm, name, mats, loc=loc, rot=0.0, scale=1.0)
 
 
 def build_light_string(col, name, p0, p1, sag=0.03, n=14, colors=None, strength=8.0):
@@ -534,8 +689,12 @@ def build_tinsel(col, name, p0, p1, sag=0.03, colour=(0.9, 0.75, 0.2)):
 def build_xmas_tree(col, name, loc, height=0.5, seed=1, with_lights=True):
     """Decorated spruce: green cones, gold star, baubles, tinsel spirals, warm light dots."""
     rng = random.Random(seed)
+    tr = min(0.0085, height * 0.065)
+    small = height < 0.2
+    placed = []
+    sr = min(0.016, height * 0.12)
     bm = bmesh.new()
-    _limb(bm, (0, 0, 0), (0, 0, height * 0.2), height * 0.03, height * 0.025, 0, segs=7)
+    _limb(bm, (0, 0, 0), (0, 0, height * 0.2), height * 0.020, height * 0.015, 0, segs=7)
     tiers = 5
     for i in range(tiers):
         t = i / tiers
@@ -551,8 +710,13 @@ def build_xmas_tree(col, name, loc, height=0.5, seed=1, with_lights=True):
             a = rng.uniform(0, 6.28)
             rr = rb * rng.uniform(0.5, 0.85)
             z = zb + hc * (1 - rr / rb) * 0.9 + 0.01
-            _sphere(bm, (math.cos(a) * rr, math.sin(a) * rr, z), (0.0085,) * 3, 2 + (k + i) % 4, 1)
-    _sphere(bm, (0, 0, height + 0.012), (0.016, 0.016, 0.016), 6, 1)
+            rbb = min(tr, rb * 0.22) if small else tr
+            pc = (math.cos(a) * rr, math.sin(a) * rr, z)
+            if small and any(sum((u - v) ** 2 for u, v in zip(pc, q)) ** 0.5 < rbb + rq + 0.002 for q, rq in placed):
+                continue
+            placed.append((pc, rbb))
+            _sphere(bm, pc, (rbb,) * 3, 2 + (k + i) % 4, 1)
+    _sphere(bm, (0, 0, height + 0.012), (sr, sr, sr), 6, 1)
     mats = [get_wood_material("Mat_Pine_Trunk", (0.20, 0.13, 0.08), (0.30, 0.20, 0.13)),
             get_matte_material("Mat_Pine_Foliage", (0.07, 0.26, 0.14), rough=0.86, bump_str=0.25),
             get_matte_material("Mat_Bauble_R", (0.85, 0.08, 0.08), rough=0.15, metallic=0.5),
@@ -563,38 +727,74 @@ def build_xmas_tree(col, name, loc, height=0.5, seed=1, with_lights=True):
     obj = _finish(col, bm, name, mats, loc=loc, smooth=True)
     if with_lights:
         bm = bmesh.new()
+        lr = min(0.0035, height * 0.02) if small else 0.0035
         for k in range(36):
             t = rng.random()
             a = rng.uniform(0, 6.28)
             z = height * (0.18 + 0.75 * t)
             rr = height * 0.30 * (1 - 0.62 * ((z / height) - 0.1)) * 0.8
-            _sphere(bm, (loc[0] + math.cos(a) * rr, loc[1] + math.sin(a) * rr, loc[2] + z), (0.0035,) * 3, 0, 1)
+            pc = (math.cos(a) * rr, math.sin(a) * rr, z)
+            if small and any(sum((u - v) ** 2 for u, v in zip(pc, q)) ** 0.5 < lr + rq + 0.001 for q, rq in placed):
+                continue
+            placed.append((pc, lr))
+            _sphere(bm, (loc[0] + pc[0], loc[1] + pc[1], loc[2] + pc[2]), (lr,) * 3, 0, 1)
         _finish(col, bm, name + "_Lights", [get_emissive_material("Mat_TreeLight", (1.0, 0.85, 0.5), strength=14.0)], smooth=True)
         add_point_glow(col, name + "_Glow", (loc[0], loc[1], loc[2] + height * 0.5), 2.2 * height, (1.0, 0.7, 0.4), 0.05)
     return obj
 
 
 def build_cocoa_cup(col, name, loc, rot_z=0.0, srgb=(0.86, 0.30, 0.22)):
-    """Mug with cocoa surface, marshmallows, a candy-cane stirrer and a cinnamon star.  Returns (obj, steam_origin)."""
     bm = bmesh.new()
-    ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=24, radius1=0.020, radius2=0.024, depth=0.036)
-    for v in ret["verts"]:
-        v.co += Vector((0, 0, 0.018))
-        for f in v.link_faces:
-            f.material_index = 0
-    # handle
-    for a0, a1 in ((-0.5, 0.0), (0.0, 0.5)):
-        _limb(bm, (0.024 + 0.010 * math.cos(a0), 0, 0.018 + 0.012 * math.sin(a0 * 2) * 2), (0.024 + 0.010 * math.cos(a1), 0, 0.018 + 0.012 * math.sin(a1 * 2) * 2), 0.003, 0.003, 0, segs=5)
-    _limb(bm, (0.022, 0, 0.030), (0.034, 0, 0.026), 0.003, 0.003, 0, segs=5)
-    _limb(bm, (0.034, 0, 0.026), (0.034, 0, 0.008), 0.003, 0.003, 0, segs=5)
-    _limb(bm, (0.034, 0, 0.008), (0.022, 0, 0.006), 0.003, 0.003, 0, segs=5)
-    ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=24, radius1=0.0215, radius2=0.0215, depth=0.002)
-    for v in ret["verts"]:
-        v.co += Vector((0, 0, 0.0345))
-        for f in v.link_faces:
-            f.material_index = 1
-    for k, (mx, my) in enumerate(((0.006, 0.004), (-0.008, 0.002), (0.0, -0.010), (-0.003, 0.010), (0.010, -0.006))):
-        _sphere(bm, (mx, my, 0.0385), (0.0058, 0.0058, 0.005), 2, 1)
+    NSEG = 24
+    prof = [(0.0185, 0.0), (0.0245, 0.036), (0.0225, 0.036), (0.0170, 0.003)]
+    rings = []
+    for r, z in prof:
+        rings.append([bm.verts.new((r * math.cos(2 * math.pi * k / NSEG), r * math.sin(2 * math.pi * k / NSEG), z))
+                      for k in range(NSEG)])
+    for i in range(len(rings) - 1):
+        ra, rb = rings[i], rings[i + 1]
+        for k in range(NSEG):
+            k2 = (k + 1) % NSEG
+            bm.faces.new((ra[k], ra[k2], rb[k2], rb[k])).material_index = 0
+    cb = bm.verts.new((0.0, 0.0, 0.0))
+    cf = bm.verts.new((0.0, 0.0, 0.003))
+    for k in range(NSEG):
+        k2 = (k + 1) % NSEG
+        bm.faces.new((cb, rings[0][k2], rings[0][k])).material_index = 0
+        bm.faces.new((cf, rings[3][k], rings[3][k2])).material_index = 0
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cyl(bm, (0.0, 0.0, 0.0300), 0.0213, 0.0213, 0.0010, 1, NSEG)
+    P = [(0.0225, 0.0290), (0.0400, 0.0300), (0.0400, 0.0085), (0.0190, 0.0095)]
+    def bez(t):
+        a_, b_, c_, d_ = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3
+        return (a_ * P[0][0] + b_ * P[1][0] + c_ * P[2][0] + d_ * P[3][0],
+                a_ * P[0][1] + b_ * P[1][1] + c_ * P[2][1] + d_ * P[3][1])
+    TR, NP, NS = 0.0019, 32, 12
+    rings = []
+    for i in range(NP + 1):
+        t = i / NP
+        x, z = bez(t)
+        x2, z2 = bez(min(1.0, t + 1e-3))
+        x1, z1 = bez(max(0.0, t - 1e-3))
+        tx, tz = x2 - x1, z2 - z1
+        ln = math.hypot(tx, tz)
+        tx, tz = tx / ln, tz / ln
+        nx, nz = -tz, tx
+        ring = []
+        for k in range(NS):
+            ph = 2 * math.pi * k / NS
+            ring.append(bm.verts.new((x + TR * math.cos(ph) * nx, TR * math.sin(ph), z + TR * math.cos(ph) * nz)))
+        rings.append(ring)
+    hfaces = []
+    for i in range(NP):
+        for k in range(NS):
+            k2 = (k + 1) % NS
+            hfaces.append(bm.faces.new((rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k])))
+    for f in hfaces:
+        f.material_index = 0
+    bmesh.ops.recalc_face_normals(bm, faces=hfaces)
+    for (mx, my) in ((0.006, 0.004), (-0.008, 0.002), (0.0, -0.010), (-0.003, 0.010), (0.010, -0.006)):
+        _sphere(bm, (mx, my, 0.0325), (0.0058, 0.0058, 0.0050), 2, 1)
     _candy_cane(bm, (-0.012, 0.0, 0.030), 0.028, 0.0013, 3, 2, segs=4)
     mats = [get_matte_material(name + "_Ceramic", srgb, rough=0.2, coat=0.6),
             get_matte_material("Mat_Cocoa", (0.16, 0.07, 0.04), rough=0.3),
@@ -605,7 +805,7 @@ def build_cocoa_cup(col, name, loc, rot_z=0.0, srgb=(0.86, 0.30, 0.22)):
 
 
 # ------------------------------------------------------------------ gondola cabin (closed)
-def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False):
+def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False, doorway=False):
     """Closed 4-seat gondola cabin 0.34 x 0.26 x 0.24.  Origin = floor centre (top of floor).  Hanger goes up to z=0.43.
     Bench along the back wall (-Y), big glass at the front (+Y) and the sides.  Returns (root_obj, door_obj).
     tight=True: every part touches its neighbours (sill / header rails between the posts, the glass runs from sill to header and into the
@@ -618,7 +818,11 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False):
         for sy in (-D / 2 + 0.008, D / 2 - 0.008):
             _box_to_bm(bm, (sx, sy, H / 2), (0.016, 0.016, H), 0)                      # corner posts
     for sx in (-W / 2, W / 2):                                                         # lower side walls
-        _box_to_bm(bm, (sx, 0, 0.035), (0.008, D, 0.07), 0)
+        if not doorway:
+            _box_to_bm(bm, (sx, 0, 0.035), (0.008, D, 0.07), 0)
+        else:
+            for ya, yb in ((-D / 2, -0.060), (0.060, D / 2)):
+                _box_to_bm(bm, (sx, (ya + yb) / 2, 0.035), (0.008, yb - ya, 0.07), 0)
     _box_to_bm(bm, (0, -D / 2, 0.06), (W, 0.008, 0.12), 0)                             # back wall lower part
     _box_to_bm(bm, (0, D / 2, 0.035), (W, 0.008, 0.07), 0)                             # front wall lower part
     _prism_roof(bm, 0.0, 0.0, H, W / 2 + 0.03, D / 2 + 0.03, 0.035, 0.012, 0, 5)
@@ -649,7 +853,11 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False):
         # glass: front, sides, back upper
         _box_to_bm(bm, (0, D / 2 - 0.002, 0.155), (W - 0.03, 0.004, 0.155), 3)
         for sx in (-W / 2 + 0.002, W / 2 - 0.002):
-            _box_to_bm(bm, (sx, 0, 0.155), (0.004, D - 0.03, 0.155), 3)
+            if not doorway:
+                _box_to_bm(bm, (sx, 0, 0.155), (0.004, D - 0.03, 0.155), 3)
+            else:
+                for ya, yb in ((-(D - 0.03) / 2, -0.060), (0.060, (D - 0.03) / 2)):
+                    _box_to_bm(bm, (sx, (ya + yb) / 2, 0.155), (0.004, yb - ya, 0.155), 3)
         # inside strip light
         _box_to_bm(bm, (0, 0, H - 0.004), (W - 0.06, 0.012, 0.004), 4)
     mats = [get_matte_material(name + "_Paint", rgb, rough=0.35, coat=0.5),
@@ -663,6 +871,9 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False):
     doors = []
     pw, ph, pz0 = (0.112, 0.21, 0.117) if tight else (0.12, 0.20, 0.115)
     yc_ = 0.058 if tight else 0.06
+    if doorway:
+        pw, ph, pz0 = 0.06, 0.22, 0.11
+        yc_ = 0.03
     for sx in (-1, 1):
         for sy in (-1, 1):
             dbm = bmesh.new()

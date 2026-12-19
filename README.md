@@ -108,6 +108,23 @@ py -3 render_film.py --quality fast --workers 2 --step 2    # то же, каж�
 * `tools/ab_artifacts.py` - A/B-рендер кадра с разными настройками (рейтрейсинг, bloom, стекло) для поиска артефактов.
 * `tools/rc.py` теперь рендерит кадр как анимацию из одного кадра (иначе в фоновом режиме камера/анимация оставались на 1-м кадре).
 
+Быстрая проверка без пересборки
+
+Один раз собрать и сохранить film.blend, дальше все проверки работают с сохранённым файлом:
+
+```bash
+blender -b --python tools/build_and_save.py
+blender -b film.blend --python tools/rc.py -- out_check 1280x720 01:870,2030 # кадры сцены:номер (RC_SAMPLES=64 для финального качества)
+blender -b film.blend --python tools/qa_scan.py -- --scenes 1,2 --out out/qa_scan # z-fighting, пол/воздух, камера в стене -> out/qa_scan.txt/.json
+blender -b film.blend --python tools/noise_probe.py -- 640x360 01:870 03:700 --variants no_rt,all_hi # шум по вариантам настроек EEVEE
+```
+
+Примечания:
+
+* core/clip_tune.py при сборке ставит каждой камере свой near clip (до 0.06 вместо 0.004): глубина точнее, плоскости стёкол/постеров/снега на расстоянии не мерцают. Отключить: WF_NO_CLIPTUNE=1.
+* tools/qa_scan.py считает z-fight с учётом реальных камер (расстояние, видимость), поэтому в отчёт попадают только пары, видимые в кадре.
+* Относительные пути вывода у rc.py считаются от папки проекта.
+
 Звук и музыка
 При сборке core/audio.py автоматически генерирует стерео-микс sounds/generated/winter_film_mix.wav с музыкой под настроение каждой сцены, эмбиентом и SFX, привязанными к кадрам из core/timing.py.
 Чтобы подменить синтезированную музыку или отдельные эффекты своими файлами, положите их в sounds/custom/ (формат имён указан в sounds/custom/README.txt).

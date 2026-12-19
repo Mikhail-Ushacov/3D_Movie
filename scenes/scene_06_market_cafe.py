@@ -27,11 +27,11 @@ from core.fx import create_falling_snow_system
 from core.terrain import GroundSampler, heightfield, fbm, mountain_range
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
-from assets.props_shared import build_pine_tree, build_garland_string, _box_to_bm
+from assets.props_shared import build_pine_tree, build_garland_string, _box_to_bm, build_snow_bench
 from assets.props_extra import build_snowman, build_cat, build_fire_bowl, build_flying_bird, fly_bird, add_point_glow, story_range, _finish, _sphere
 from assets.props_shared import build_street_lamp
 from assets.props_winter import (
-    build_chalet, build_market_stall, build_light_string, build_tinsel, build_xmas_tree, build_cocoa_cup, build_gingerbread_house, _prism_roof, _gumdrop, _candy_cane,
+    build_chalet, build_market_stall, build_market_filler, build_light_string, build_tinsel, build_xmas_tree, build_cocoa_cup, build_gingerbread_house, _prism_roof, _gumdrop, _candy_cane,
     hang_lantern, point_on_string,
 )
 from assets.people import random_person, animate_person_walk
@@ -41,7 +41,7 @@ SCENE = "06_Market_Cafe"
 DZ = 0.10                           # veranda deck height above the plaza
 TABLE = (1.50, -0.20)
 STREET_Y = -0.10
-STALLS_N = [-5.6, -4.5, -3.4, -2.3, -1.2]
+STALLS_N = [-5.36, -4.38, -3.40, -2.42, -1.44]
 KINDS = ["sweets", "toys", "wine", "sweets", "toys", "wine"]
 
 
@@ -127,6 +127,7 @@ def build_veranda(col, ground):
 def build_table_setting(col, props_col):
     tx, ty = TABLE
     tz = DZ + 0.056                 # table-top height (top surface)
+    ts = tz + 0.003
     bm = bmesh.new()
     ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=26, radius1=0.085, radius2=0.085, depth=0.009)
     for v in ret["verts"]:
@@ -163,34 +164,33 @@ def build_table_setting(col, props_col):
             get_matte_material("Mat_Chair_Cushion", (0.76, 0.12, 0.10), rough=0.88)]
     _finish(col, bm, "Cafe_Table", mats)
     # on the table: two mugs, marshmallow bowl, ornaments, candle lantern, mini tree, gifts, cookies
-    m1, s1 = build_cocoa_cup(props_col, "Mug_Pigeon", (tx - 0.040, ty - 0.012, tz + 0.001), rot_z=math.radians(10), srgb=(0.20, 0.52, 0.78))
-    m2, s2 = build_cocoa_cup(props_col, "Mug_Capybara", (tx + 0.042, ty - 0.012, tz + 0.001), rot_z=math.radians(170), srgb=(0.86, 0.24, 0.18))
+    m1, s1 = build_cocoa_cup(props_col, "Mug_Pigeon", (tx - 0.042, ty - 0.010, ts), rot_z=math.radians(10), srgb=(0.20, 0.52, 0.78))
+    m2, s2 = build_cocoa_cup(props_col, "Mug_Capybara", (tx + 0.042, ty - 0.010, ts), rot_z=math.radians(170), srgb=(0.86, 0.24, 0.18))
     for m in (m1, m2):
         m.scale = (1.15, 1.15, 1.15)
     bm = bmesh.new()
     # marshmallow bowl
     ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=14, radius1=0.014, radius2=0.020, depth=0.012)
     for v in ret["verts"]:
-        v.co += Vector((tx + 0.0, ty + 0.045, tz + 0.007))
+        v.co += Vector((tx - 0.042, ty + 0.042, ts + 0.006))
         for f in v.link_faces:
             f.material_index = 0
     for k in range(9):
         a = 2.399 * k
         r = 0.010 * math.sqrt(k % 4 + 1)
-        _sphere(bm, (tx + r * math.cos(a), ty + 0.045 + r * math.sin(a), tz + 0.016 + 0.003 * (k // 4)), (0.0058, 0.0058, 0.0052), 1, 1)
+        _sphere(bm, (tx - 0.042 + r * math.cos(a), ty + 0.042 + r * math.sin(a), ts + 0.013 + 0.003 * (k // 4)), (0.0058, 0.0058, 0.0052), 1, 1)
     # ornaments
-    for k, (ox, oy, c) in enumerate(((-0.065, 0.040, 2), (-0.050, 0.055, 3), (0.060, 0.045, 4), (0.075, 0.030, 2), (-0.07, -0.045, 3))):
-        _sphere(bm, (tx + ox, ty + oy, tz + 0.009), (0.0085,) * 3, c, 2)
-        _box_to_bm(bm, (tx + ox, ty + oy, tz + 0.0195), (0.004, 0.004, 0.003), 5)
+    for k, (ox, oy, c) in enumerate(((-0.010, 0.068, 2), (0.012, 0.075, 3), (-0.072, 0.020, 4), (0.058, -0.052, 2), (-0.060, -0.050, 3))):
+        _sphere(bm, (tx + ox, ty + oy, ts + 0.0065), (0.0065,) * 3, c, 2)
     # gifts
-    for (ox, oy, sz, c) in ((0.045, 0.062, 0.016, 2), (0.062, 0.058, 0.012, 3)):
-        _box_to_bm(bm, (tx + ox, ty + oy, tz + sz / 2), (sz, sz, sz), c)
-        _box_to_bm(bm, (tx + ox, ty + oy, tz + sz / 2), (sz * 1.05, sz * 0.2, sz * 1.02), 5)
-        _box_to_bm(bm, (tx + ox, ty + oy, tz + sz / 2), (sz * 0.2, sz * 1.05, sz * 1.02), 5)
+    for (ox, oy, sz, c) in ((0.045, 0.050, 0.016, 2), (0.064, 0.032, 0.012, 3)):
+        _box_to_bm(bm, (tx + ox, ty + oy, ts + sz / 2), (sz, sz, sz), c)
+        _box_to_bm(bm, (tx + ox, ty + oy, ts + sz / 2), (sz * 1.05, sz * 0.2, sz * 1.02), 5)
+        _box_to_bm(bm, (tx + ox, ty + oy, ts + sz / 2), (sz * 0.2, sz * 1.05, sz * 1.02), 5)
     # cookies / gingerbread men
-    for k, (ox, oy) in enumerate(((-0.02, 0.058), (0.02, 0.07))):
-        _box_to_bm(bm, (tx + ox, ty + oy, tz + 0.002), (0.016, 0.018, 0.003), 6)
-        _sphere(bm, (tx + ox, ty + oy + 0.012, tz + 0.003), (0.006,) * 3, 6, 1)
+    for k, (ox, oy) in enumerate(((0.0, -0.004),)):
+        _box_to_bm(bm, (tx + ox, ty + oy, ts + 0.0015), (0.016, 0.018, 0.003), 6)
+        _sphere(bm, (tx + ox, ty + oy + 0.012, ts + 0.003), (0.006,) * 3, 6, 1)
     obj = _finish(props_col, bm, "Table_Decor", [get_matte_material("Mat_Marshmallow", (0.98, 0.95, 0.92), rough=0.7),
                                                 get_matte_material("Mat_Marsh", (0.98, 0.95, 0.92), rough=0.7),
                                                 get_matte_material("Mat_Bauble_R", (0.85, 0.08, 0.08), rough=0.15, metallic=0.5),
@@ -199,15 +199,25 @@ def build_table_setting(col, props_col):
                                                 get_matte_material("Mat_Ribbon_Gold", (0.95, 0.78, 0.2), rough=0.3, metallic=0.9),
                                                 get_matte_material("Mat_Cookie", (0.55, 0.30, 0.12), rough=0.8)], smooth=True)
     # mini tree + candle lantern
-    build_xmas_tree(props_col, "Table_Tree", (tx + 0.058, ty - 0.052, tz), height=0.085, seed=2, with_lights=True)
+    build_xmas_tree(props_col, "Table_Tree", (tx + 0.0, ty - 0.050, ts), height=0.085, seed=2, with_lights=True)
     bm = bmesh.new()
-    _box_to_bm(bm, (tx + 0.0, ty - 0.06, tz + 0.015), (0.020, 0.020, 0.030), 0)
-    _box_to_bm(bm, (tx + 0.0, ty - 0.06, tz + 0.015), (0.016, 0.016, 0.028), 1)
+    _box_to_bm(bm, (tx + 0.0, ty + 0.025, ts + 0.015), (0.020, 0.020, 0.030), 0)
+    _box_to_bm(bm, (tx + 0.0, ty + 0.025, ts + 0.015), (0.016, 0.016, 0.028), 1)
     _finish(props_col, bm, "Table_Lantern", [get_matte_material("Mat_Lantern_Frame", (0.12, 0.10, 0.08), rough=0.4, metallic=0.8),
                                             get_emissive_material("Mat_Lantern_Glow", (1.0, 0.72, 0.32), strength=9.0)])
-    add_point_glow(props_col, "Table_Lamp", (tx, ty - 0.06, tz + 0.04), 1.6, (1.0, 0.78, 0.5), 0.02, flicker=0.08, seed=3)
+    add_point_glow(props_col, "Table_Lamp", (tx, ty + 0.025, ts + 0.04), 1.6, (1.0, 0.78, 0.5), 0.02, flicker=0.08, seed=3)
     add_point_glow(props_col, "Table_Fill", (tx, ty + 0.10, tz + 0.18), 2.2, (1.0, 0.82, 0.6), 0.04)
     return (s1, s2)
+
+
+def build_potted_tree(col, name, loc, height=0.30, seed=1):
+    from assets.props_extra import _cyl as _tub_cyl
+    bm_t = bmesh.new()
+    _tub_cyl(bm_t, (0.0, 0.0, 0.035), 0.075, 0.062, 0.070, 0, 16)
+    _tub_cyl(bm_t, (0.0, 0.0, 0.072), 0.078, 0.078, 0.008, 1, 16)
+    _finish(col, bm_t, name + "_Tub", [get_wood_material(name + "_TubWood", (0.36, 0.22, 0.12), (0.52, 0.34, 0.20))],
+            loc=loc, rot=0.0, scale=1.0)
+    build_xmas_tree(col, name, (loc[0], loc[1], loc[2] + 0.076), height=height, seed=seed, with_lights=True)
 
 
 def build_market(col, ground, rng):
@@ -219,6 +229,12 @@ def build_market(col, ground, rng):
     for i, x in enumerate(STALLS_N[:4]):
         xx = x + 0.55
         build_market_stall(col, f"Stall_S{i}", (xx, -1.15, 0.0), rot_z=math.pi, scale=1.45, kind=KINDS[(i + 3) % 6], seed=10 + i)
+    for i, kg in enumerate(("crates", "firewood", "cocoa", "crates")):
+        xg = 0.5 * (STALLS_N[i] + STALLS_N[i + 1])
+        build_market_filler(col, f"Gap_N{i}", (xg, 0.95, 0.0), kind=kg, seed=i)
+    for i, kg in enumerate(("snowman", "firewood", "crates")):
+        xg = STALLS_N[i] + 0.55 + 0.49
+        build_market_filler(col, f"Gap_S{i}", (xg, -1.15, 0.0), kind=kg, seed=20 + i)
         build_light_string(col, f"Stall_S{i}_Lights", (xx - 0.265, -1.15 + 0.236, 0.272), (xx + 0.265, -1.15 + 0.236, 0.272), sag=0.03, n=8, strength=9.0)
         add_point_glow(col, f"Stall_S{i}_Glow", (xx, -0.8, 0.25), 0.8, (1.0, 0.75, 0.4), 0.04)
     # strings of lights and tinsel across the street: hooked onto the ridge ends of a north and a south stall roof
@@ -226,7 +242,7 @@ def build_market(col, ground, rng):
     from assets.props_shared import build_chinese_lantern
     ridge_z = (0.20 + 0.075) * 1.45 + 0.004
     pairs = [(STALLS_N[0], STALLS_N[0] + 0.55), (STALLS_N[1], STALLS_N[1] + 0.55), (STALLS_N[2], STALLS_N[2] + 0.55),
-             (STALLS_N[3], STALLS_N[3] + 0.55), (STALLS_N[4], STALLS_N[3] + 0.55)]
+             (STALLS_N[3], STALLS_N[3] + 0.55)]
     lan_cols = ((0.9, 0.12, 0.08), (0.95, 0.7, 0.12), (0.9, 0.3, 0.5), (0.2, 0.7, 0.8))
     for i, (xn, xs_) in enumerate(pairs):
         p0 = (xn, 0.95 - 0.232, ridge_z)
@@ -240,29 +256,32 @@ def build_market(col, ground, rng):
         for k, t in enumerate((0.3, 0.7)):
             ax, ay, az = point_on_string(p0, p1, 0.10, t)
             hang_lantern(col, f"Street_Lantern_{i}_{k}", (ax, ay, az), 0.05, color_srgb=lan_cols[(i + k) % 4], scale=0.45)
-    for i in range(4):
-        build_xmas_tree(col, f"Market_Tree_{i}", (-6.8 + 0.5 * i, 0.2 + (i % 2) * 0.5, 0.0), height=0.75 - 0.08 * i, seed=30 + i)
-    build_gingerbread_house(col, "Market_Gingerbread", (-0.8, 1.5, 0.0), rot_z=math.radians(-25), scale=1.5, seed=7)
-    build_xmas_tree(col, "Plaza_Big_Tree", (-3.4, 2.4, 0.0), height=1.6, seed=11)
+    for i, (tx_, ty_) in enumerate(((-7.4, 0.5), (-7.0, -0.4), (-6.6, 0.5), (-7.8, -0.2))):
+        build_xmas_tree(col, f"Market_Tree_{i}", (tx_, ty_, 0.0), height=0.75 - 0.08 * i, seed=30 + i)
+    build_gingerbread_house(col, "Market_Gingerbread", (-0.80, 1.78, 0.0), rot_z=math.radians(-25), scale=1.5, seed=7)
+    build_xmas_tree(col, "Plaza_Big_Tree", (-2.9, 3.5, 0.0), height=1.6, seed=11)
     build_snowman(col, "Market_Snowman", (-0.45, -1.4, 0.0), rot=0.5, scale=1.6)
-    for i, (x, y) in enumerate(((-2.0, 1.9), (-4.0, 1.8), (0.2, 1.9), (-5.5, 1.9))):
+    build_snow_bench(col, "Market_Bench_0", (-2.1, -1.9, 0.0), rot_z=0.0)
+    build_snow_bench(col, "Market_Bench_1", (-4.6, -1.9, 0.0), rot_z=0.0)
+    for i, (px_, py_) in enumerate(((-5.9, 1.40), (-3.6, 1.36), (-1.9, 1.46), (-3.0, -1.95), (0.9, -1.95))):
+        build_potted_tree(col, f"Market_Potted_{i}", (px_, py_, 0.0), height=0.30, seed=50 + i)
+    for i, (x, y) in enumerate(((-2.0, 1.9), (-4.0, 1.8), (-0.55, 2.45), (-5.5, 1.9))):
         build_chalet(col, f"Market_Chalet_{i}", (x, y + 0.5, 0.0), rot_z=math.radians(rng.uniform(-8, 8)), scale=1.6, w=0.7, d=0.45, h=0.26,
                      mat_wall=rng.choice(((0.40, 0.24, 0.13), (0.55, 0.28, 0.14), (0.33, 0.22, 0.16))), fdn=0.04)
     # the cafe itself behind the veranda
-    build_chalet(col, "Cafe_Building", (1.40, 1.55, 0.0), rot_z=0.0, w=1.60, d=0.90, h=0.42, scale=1.75, sign=["COZY", "COCOA"], mat_wall=(0.50, 0.25, 0.14), fdn=0.04)
+    build_chalet(col, "Cafe_Building", (1.40, 1.55, 0.0), rot_z=0.0, w=1.60, d=0.90, h=0.42, scale=1.75, sign=["COZY", "COCOA"], sign_extra=True, mat_wall=(0.50, 0.25, 0.14), fdn=0.04)
     # shoppers
     for j in range(16):
         pr = random_person(col, f"Shopper_{j}", rng, pose="stand", scale=1.0)
-        x0 = rng.uniform(-6.0, -1.4)
-        y = (0.30 if j % 2 == 0 else -0.55) + rng.uniform(-0.05, 0.05)
-        d = 1.0 if (j // 2) % 2 == 0 else -1.0
-        xs = [x0]
-        for _k in range(5):                       # stroll back and forth through the market at an easy pace
-            nxt = xs[-1] + d * rng.uniform(2.0, 3.5)
-            if nxt > -1.1 or nxt < -6.2:
-                d = -d
-                nxt = xs[-1] + d * rng.uniform(2.0, 3.5)
-            xs.append(min(-1.1, max(-6.2, nxt)))
+        band = j // 2
+        cx = -6.0 + 0.7 * band
+        y = (0.30 if j % 2 == 0 else -0.55) + rng.uniform(-0.04, 0.04)
+        xs = [cx + rng.uniform(-0.2, 0.2)]
+        d = 1.0 if (band % 2 == 0) else -1.0
+        for _k in range(5):
+            nxt = cx + (0.2 if d > 0 else -0.2) + rng.uniform(-0.05, 0.05)
+            xs.append(nxt)
+            d = -d
         animate_person_walk(pr, ground, [(xx, y) for xx in xs], 0, 2300, step=3, bob=0.003)
     for i in range(3):
         build_street_lamp(col, f"Plaza_Lamp_{i}", (-1.0 + i * -2.4, -1.6, 0.0))
@@ -597,7 +616,7 @@ def build_sky_lanterns(col, rng, first, last, count=56):
 # ====================================================================== fireworks (richer than core.fx.create_firework_burst)
 _OCT_V = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], dtype=np.float64)
 _OCT_F = [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)]
-FW_KINDS = ["peony", "chrysanthemum", "ring", "willow", "heart", "saturn", "star", "spiral", "palm", "cluster", "crackle", "double_ring", "fountain", "butterfly"]
+FW_KINDS = ["peony", "chrysanthemum", "willow", "crackle"]
 FW_COLORS = [(1.0, 0.22, 0.18), (1.0, 0.72, 0.18), (0.25, 0.75, 1.0), (0.40, 1.0, 0.45), (1.0, 0.35, 0.78), (0.78, 0.50, 1.0), (1.0, 0.98, 0.86),
              (1.0, 0.55, 0.12), (0.30, 1.0, 0.90)]
 
@@ -681,7 +700,7 @@ def fw_burst(col, name, center, f0, color, kind="sphere", radius=1.2, n=130, see
     if tilt or roll:                                   # rotate the whole shape about the Y axis (roll) / X axis (tilt)
         cr, sr, ct_, st_ = math.cos(roll), math.sin(roll), math.cos(tilt), math.sin(tilt)
         dirs = dirs @ np.array([[cr, 0, sr], [0, 1, 0], [-sr, 0, cr]]).T @ np.array([[1, 0, 0], [0, ct_, -st_], [0, st_, ct_]]).T
-    lags = (1.0, 0.90, 0.80)[:1 + trail]
+    lags = (1.0, 0.84, 0.66)[:1 + trail]
     sizes = (1.0, 0.72, 0.52)
     verts, faces, fmat, burst_off, droop_off = [], [], [], [], []
     for i in range(n):
@@ -731,7 +750,7 @@ def fw_burst(col, name, center, f0, color, kind="sphere", radius=1.2, n=130, see
         kb["Droop"].value = v
         kb["Droop"].keyframe_insert("value", frame=T(fr))
     for mi, em in enumerate(ems):
-        pk = peak if mi == 0 else peak * 0.55
+        pk = peak if mi == 0 else peak * 0.8
         end_f = life if mi == 0 else life * 0.6
         sock = em.inputs['Strength']
         keys = [(f0 - 3, 0.0), (f0 - 1, 0.0), (f0 + 2, pk), (f0 + end_f * 0.45, pk * 0.5), (f0 + end_f * 0.85, pk * 0.18), (f0 + end_f, 0.0)]
@@ -817,7 +836,7 @@ def fw_show(col, rng, k, t, kind, center, I, big=False, rad_cap=None):
     if rad_cap:
         rad = min(rad, rad_cap)
     nn = int(rng.uniform(110, 150) * (1.0 + 0.55 * I) * (1.2 if big else 1.0))
-    pk = 14.0 + 12.0 * I
+    pk = 22.0 + 14.0 * I
     sp = 0.020 * (1.0 + 0.45 * I) * max(0.8, rad / 1.3)
     life = int(rng.uniform(80, 100))
     fl = (0.9 + 0.9 * I) * (1.3 if big else 1.0) if k % 2 == 0 else 0.0
@@ -925,8 +944,8 @@ def build_scene_06(hero_lib):
     shelter_snow(snow, (-0.02, -1.18, -6.0), (2.82, 0.95, 0.85))
     tx, ty = TABLE
     tz = DZ + 0.056
-    for i, (nm, mx) in enumerate((("S06_Mug_Pigeon_Steam", tx - 0.040), ("S06_Mug_Capy_Steam", tx + 0.042))):
-        build_mug_steam(col_fx, nm, (mx, ty - 0.012, tz + 0.045), width=0.09, height=0.125, density=62.0, seed=i + 1)
+    for i, (nm, mx) in enumerate((("S06_Mug_Pigeon_Steam", tx - 0.042), ("S06_Mug_Capy_Steam", tx + 0.042))):
+        build_mug_steam(col_fx, nm, (mx, ty - 0.010, tz + 0.048), width=0.06, height=0.12, density=9.0, seed=i + 1)
     # bonfire bowl + cat on the veranda for life
     build_fire_bowl(col_env, "S06_Fire_Bowl", (2.35, 0.40, DZ), scale=1.1)
     add_point_glow(col_cams, "S06_Fire_Light", (2.35, 0.40, DZ + 0.06), 1.6, (1.0, 0.55, 0.22), 0.02, flicker=0.35, seed=5)
@@ -1028,36 +1047,147 @@ def build_scene_06(hero_lib):
                 kf_obj(pr["arm_R"], f, rot=(-0.6 - 0.15 * math.sin(sec * 0.5 + idx), 0, -0.1))
     for idx, (gx_, gy_) in enumerate(((0.72, 0.18), (2.30, 0.12), (0.72, -0.66), (2.30, -0.60))):
         visitor_table(idx, gx_, gy_)
-    # cafe counter on the veranda (the cafe where everything is sold): counter, barista, espresso machine, cups, menu board
+    from assets.props_extra import _cyl
+    from assets.people import _limb
+    from core.materials import get_glass_material, get_image_material
+    from assets.props_shared import paint_sign_texture
+
+    def u(m):
+        return m * 0.1086
+
     bmk = bmesh.new()
-    CX, CY = 1.75, 0.60
-    _box_to_bm(bmk, (CX, CY, DZ + 0.045), (0.70, 0.11, 0.090), 0)
-    _box_to_bm(bmk, (CX, CY, DZ + 0.093), (0.74, 0.14, 0.012), 1)
-    _box_to_bm(bmk, (CX - 0.20, CY + 0.01, DZ + 0.125), (0.10, 0.07, 0.052), 2)       # espresso machine
-    _box_to_bm(bmk, (CX - 0.20, CY - 0.03, DZ + 0.112), (0.014, 0.014, 0.028), 2)
-    for k in range(5):
-        _box_to_bm(bmk, (CX + 0.02 + 0.05 * k, CY - 0.03, DZ + 0.108), (0.016, 0.016, 0.022), 3)    # cups
+    DZ_ = DZ
+    H_C = u(0.90)
+    SLAB = u(0.03)
+    TOP = DZ_ + H_C
+    SURF = TOP + SLAB
+    BAY_Z = 0.16
+    SB = SURF
+    WALL_Y = 0.755
+    (M_WOOD, M_TOP, M_STEEL, M_DARK, M_WHITE, M_CAKE, M_CREAM, M_CHOC, M_GOLD, M_AMBER, M_SCREEN, M_BOARD,
+     M_GLASS, M_GREEN, M_PLATE, M_SACK, M_CHALK, M_WOOD2) = range(18)
+
+    CXs, CYs = 1.80, 0.57
+    DC = u(0.60)
+    _box_to_bm(bmk, (CXs, CYs, DZ_ + H_C / 2), (0.90, DC, H_C), M_WOOD)
+    _box_to_bm(bmk, (CXs, CYs, TOP + SLAB / 2), (0.92, DC + u(0.05), SLAB), M_TOP)
+    BACK_Y = CYs + DC / 2 + u(0.05) / 2
+    rxk, ryk = 1.50, 0.555
+    _box_to_bm(bmk, (rxk, ryk, SURF + u(0.12) / 2), (u(0.35), u(0.25), u(0.12)), M_DARK)
+    _box_to_bm(bmk, (rxk, ryk + u(0.25) / 2 - 0.0009, SURF + u(0.12) + u(0.13) / 2), (u(0.22), 0.0018, u(0.13)), M_SCREEN)
+    px, py = 1.92, 0.575
+    PW, PD, PH = u(0.50), u(0.30), u(0.25)
+    _box_to_bm(bmk, (px, py, SURF + 0.0011), (PW, PD, 0.0022), M_WOOD2)
+    _box_to_bm(bmk, (px, py, SURF + PH), (PW, PD, 0.0008), M_GLASS)
+    _box_to_bm(bmk, (px, py - PD / 2, SURF + PH / 2), (PW, 0.0008, PH), M_GLASS)
+    _box_to_bm(bmk, (px, py + PD / 2, SURF + PH / 2), (PW, 0.0008, PH), M_GLASS)
+    _box_to_bm(bmk, (px - PW / 2, py, SURF + PH / 2), (0.0008, PD, PH), M_GLASS)
+    _box_to_bm(bmk, (px + PW / 2, py, SURF + PH / 2), (0.0008, PD, PH), M_GLASS)
+    for dx in (-0.0195, -0.0065, 0.0065, 0.0195):
+        _box_to_bm(bmk, (px + dx, py + 0.0015, SURF + 0.0022 + 0.0027), (u(0.08), u(0.06), u(0.05)), M_CAKE)
+        _box_to_bm(bmk, (px + dx, py + 0.0015, SURF + 0.0022 + 0.0054 + 0.0004), (u(0.08), u(0.06), 0.0008), M_CREAM)
     for k in range(3):
-        _box_to_bm(bmk, (CX + 0.17, CY + 0.01, DZ + 0.103 + 0.019 * k), (0.06, 0.05, 0.016), 4)    # cakes / pastry trays
-    for sx in (-0.34, 0.34):
-        _box_to_bm(bmk, (CX + sx, CY + 0.04, DZ + 0.26), (0.012, 0.012, 0.34), 1)     # awning posts
-    _box_to_bm(bmk, (CX, CY + 0.02, DZ + 0.425), (0.78, 0.22, 0.016), 5)              # awning
-    _box_to_bm(bmk, (CX, CY - 0.085, DZ + 0.39), (0.74, 0.010, 0.05), 6)               # menu board
-    cafe_k = _finish(col_env, bmk, "Cafe_Counter", [get_wood_material("Mat_Counter_Wood", (0.36, 0.22, 0.12), (0.54, 0.35, 0.20)),
-                                                    get_matte_material("Mat_Counter_Top", (0.92, 0.9, 0.86), rough=0.5),
-                                                    get_matte_material("Mat_Espresso", (0.55, 0.57, 0.60), rough=0.3, metallic=0.8),
-                                                    get_matte_material("Mat_Cup_White", (0.95, 0.95, 0.95), rough=0.4),
-                                                    get_matte_material("Mat_Cake", (0.85, 0.55, 0.40), rough=0.7),
-                                                    get_matte_material("Mat_Awning", (0.75, 0.10, 0.10), rough=0.8),
-                                                    get_matte_material("Mat_MenuBoard", (0.05, 0.12, 0.08), rough=0.9)])
+        _cyl(bmk, (px - 0.018, py - 0.006, SURF + 0.0022 + 0.0006 + k * 0.0011), 0.0038, 0.0038, 0.0011, M_CHOC, 12)
+    _cyl(bmk, (2.12, 0.57, SURF + 0.0054), 0.0054, 0.0054, 0.0109, M_CHALK, 14)
+    _cyl(bmk, (2.12, 0.57, SURF + 0.0100), 0.0043, 0.0043, 0.0008, M_GOLD, 12)
+    _box_to_bm(bmk, (2.17, 0.545, SURF + 0.0054), (u(0.12), u(0.06), u(0.10)), M_WHITE)
+    _cyl(bmk, (2.21, 0.575, SURF + 0.0006), 0.0076, 0.0076, 0.0011, M_WHITE, 16)
+    for j in range(6):
+        _cyl(bmk, (2.21, 0.575, SURF + 0.0011 + j * 0.0045 + 0.0049), 0.0027, 0.0043, 0.0098, M_WHITE, 14)
+    MW, MH = u(0.90), u(0.60)
+    _box_to_bm(bmk, (CXs, BACK_Y - 0.0018, SURF + MH / 2), (MW, 0.0018, MH), M_BOARD)
+
+    BBX, BBY = 2.495, 0.700
+    BBD = u(0.60)
+    _box_to_bm(bmk, (BBX, BBY, (BAY_Z + SB - SLAB) / 2), (0.45, BBD, SB - SLAB - BAY_Z), M_WOOD)
+    _box_to_bm(bmk, (BBX, BBY, SB - SLAB / 2), (0.47, BBD + u(0.05), SLAB), M_TOP)
+    BAY_FRONT = BBY - BBD / 2 - u(0.05) / 2
+    ex, ey = 2.36, BBY - 0.005
+    _box_to_bm(bmk, (ex, ey, SB + u(0.40) / 2), (u(0.50), u(0.40), u(0.40)), M_STEEL)
+    _box_to_bm(bmk, (ex, ey, SB + u(0.40) + 0.0004), (u(0.50), u(0.40), 0.0008), M_DARK)
+    for gx in (ex - 0.0136, ex + 0.0136):
+        _cyl(bmk, (gx, ey - u(0.40) / 2 - 0.0015, SB + 0.018), 0.0014, 0.0014, 0.003, M_DARK, 10, axis='y')
+        _cyl(bmk, (gx, BAY_FRONT + 0.0027 + 0.0005, SB), 0.0027, 0.0027, 0.0054, M_WHITE, 12)
+    _limb(bmk, (ex + 0.0272, ey + 0.0105, SB + 0.020), (ex + 0.0300, BAY_FRONT + 0.0028, SB + 0.0060), 0.0004, 0.0004, M_STEEL, 6)
+    ux, uy = 2.60, BBY - 0.005
+    UR, UH = 0.019, u(0.45)
+    _cyl(bmk, (ux, uy, SB + UH / 2), UR, UR, UH, M_STEEL, 20)
+    _cyl(bmk, (ux, uy, SB + UH + 0.0011), 0.0175, 0.0175, 0.0022, M_STEEL, 20)
+    _sphere(bmk, (ux, uy, SB + UH + 0.0022 + 0.0027), (0.0027, 0.0027, 0.0027), M_STEEL, 1)
+    _cyl(bmk, (ux, uy - UR - 0.0030, SB + 0.0150), 0.0008, 0.0008, 0.006, M_STEEL, 8, axis='y')
+    _cyl(bmk, (ux, BAY_FRONT + 0.0027 + 0.0005, SB), 0.0027, 0.0027, 0.0054, M_WHITE, 12)
+    _cyl(bmk, (2.52, 0.715, SB + 0.0109), 0.0054, 0.0054, 0.0217, M_CHOC, 12)
+    _cyl(bmk, (2.52, 0.715, SB + 0.0223), 0.0059, 0.0059, 0.0011, M_GOLD, 12)
+    _cyl(bmk, (2.675, 0.685, SB + 0.0065), 0.0027, 0.0027, 0.013, M_AMBER, 10)
+    _cyl(bmk, (2.700, 0.725, SB + 0.0065), 0.0027, 0.0027, 0.013, M_GREEN, 10)
+
+    SH_Z = SB + u(0.50)
+    _box_to_bm(bmk, (2.50, 0.7275, SH_Z), (0.49, 0.016, 0.0033), M_WOOD2)
+    for bx in (2.28, 2.72):
+        _box_to_bm(bmk, (bx, 0.7275, SH_Z - 0.0054), (0.0022, 0.012, 0.0054), M_WOOD2)
+    for x_ in (2.31, 2.35, 2.39, 2.43, 2.47):
+        for j in range(3):
+            _cyl(bmk, (x_, 0.7275, SH_Z + 0.00165 + j * 0.0045 + 0.0049), 0.0027, 0.0043, 0.0098, M_WHITE, 12)
+    for j in range(3):
+        _cyl(bmk, (2.62, 0.7275, SH_Z + 0.00165 + j * 0.0022 + 0.0011), 0.0136, 0.0136, 0.0022, M_PLATE, 16)
+    for x_ in (2.56, 2.65):
+        _cyl(bmk, (x_, 0.7275, SH_Z + 0.00165 + 0.0065), 0.0027, 0.0027, 0.013, M_GREEN, 10)
+
+    tx_, ty_ = 2.52, 0.47
+    TTOP = DZ_ + u(0.85)
+    _box_to_bm(bmk, (tx_, ty_, TTOP - 0.0017), (u(0.60), u(0.40), 0.0033), M_TOP)
+    for lx_ in (tx_ - u(0.27), tx_ + u(0.27)):
+        for ly_ in (ty_ - u(0.17), ty_ + u(0.17)):
+            _box_to_bm(bmk, (lx_, ly_, (DZ_ + TTOP) / 2 - 0.0016), (0.0054, 0.0054, TTOP - DZ_ - 0.0033), M_WOOD2)
+    _cyl(bmk, (tx_ - 0.0190, ty_ + 0.0030, TTOP + 0.0054), 0.0136, 0.0120, 0.0109, M_WHITE, 16)
+    _cyl(bmk, (tx_ + 0.0190, ty_ - 0.0050, TTOP + 0.0004), 0.0109, 0.0109, 0.0008, M_PLATE, 14)
+    _box_to_bm(bmk, (tx_ + 0.0200, ty_ + 0.0100, TTOP + 0.0109), (u(0.20), u(0.15), u(0.20)), M_SACK)
+
+    for sx, sy_ in ((1.30, 0.52), (2.735, 0.72)):
+        _box_to_bm(bmk, (sx, sy_, DZ_ + 0.15), (0.0054, 0.0054, 0.30), M_WOOD2)
+    _box_to_bm(bmk, (2.00, 0.61, DZ_ + 0.302), (1.45, 0.22, 0.0027), M_WOOD2)
+
+    cafe_k = _finish(col_env, bmk, "Cafe_Kitchen", [
+        get_wood_material("Mat_Counter_Wood", (0.36, 0.22, 0.12), (0.54, 0.35, 0.20)),
+        get_matte_material("Mat_Counter_Top", (0.92, 0.90, 0.86), rough=0.5),
+        get_matte_material("Mat_Espresso", (0.55, 0.57, 0.60), rough=0.3, metallic=0.8),
+        get_matte_material("Mat_Machine_Dark", (0.10, 0.10, 0.11), rough=0.4),
+        get_matte_material("Mat_Cup_White", (0.95, 0.95, 0.95), rough=0.4),
+        get_matte_material("Mat_Cake", (0.85, 0.55, 0.40), rough=0.7),
+        get_matte_material("Mat_Cream", (0.97, 0.95, 0.90), rough=0.5),
+        get_matte_material("Mat_Choc", (0.33, 0.17, 0.08), rough=0.6),
+        get_matte_material("Mat_Gold", (0.85, 0.62, 0.18), rough=0.3, metallic=0.9),
+        get_matte_material("Mat_Syrup_Amber", (0.80, 0.42, 0.10), rough=0.2, coat=0.5),
+        get_emissive_material("Mat_POS_Screen", (0.55, 0.80, 1.0), strength=2.0),
+        get_matte_material("Mat_MenuBoard", (0.05, 0.12, 0.08), rough=0.9),
+        get_glass_material("Mat_Vitrine_Glass", (0.80, 0.90, 0.96), rough=0.04, trans=0.9, alpha=0.18),
+        get_matte_material("Mat_Syrup_Green", (0.14, 0.50, 0.22), rough=0.2, coat=0.5),
+        get_matte_material("Mat_Plate", (0.96, 0.96, 0.94), rough=0.4),
+        get_matte_material("Mat_Flour_Sack", (0.92, 0.90, 0.85), rough=0.9),
+        get_matte_material("Mat_Glass_Jar", (0.85, 0.88, 0.90), rough=0.2),
+        get_wood_material("Mat_Shelf_Wood", (0.30, 0.18, 0.10), (0.48, 0.30, 0.18)),
+    ], loc=(0.0, 0.0, 0.0))
+
+    menu_img = paint_sign_texture("Tex_Menu_Cafe", (0.05, 0.12, 0.08), (0.95, 0.95, 0.90),
+                                  ["COCOA 3", "COFFEE 2", "CAKE 4"], scale_px=6, extra=True)
+    bs = bmesh.new()
+    uvl = bs.loops.layers.uv.verify()
+    mw, mh = MW / 2 - 0.002, MH / 2 - 0.002
+    vs = [bs.verts.new(p_) for p_ in ((-mw, 0, 0), (mw, 0, 0), (mw, 0, 2 * mh), (-mw, 0, 2 * mh))]
+    fm = bs.faces.new(vs)
+    for li, uvv in zip(fm.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+        li[uvl].uv = uvv
+    _finish(col_env, bs, "Cafe_Menu_Text", [get_image_material("Mat_Menu_Text", menu_img, rough=0.5, emit_strength=0.5)],
+            loc=(CXs, BACK_Y - 0.0018 - 0.0012, SURF + 0.002))
+
     bar = random_person(col_life, "Barista", rng, pose="stand", scale=1.0)
-    bar["root"].location = (CX + 0.05, CY + 0.15, DZ)
+    bar["root"].location = (2.49, 0.60, BAY_Z)
     bar["root"].rotation_euler = (0, 0, math.pi)
     for f in range(first, last + 1, 30):
         sec = f / 24.0
         kf_obj(bar["arm_L"], f, rot=(-0.7 + 0.3 * math.sin(sec * 1.1), 0, 0.1))
         kf_obj(bar["arm_R"], f, rot=(-0.6 - 0.3 * math.sin(sec * 1.3), 0, -0.1))
-    add_point_glow(col_env, "Cafe_Counter_Glow", (CX, CY - 0.05, DZ + 0.3), 1.6, (1.0, 0.72, 0.40), 0.04)
+    add_point_glow(col_env, "Cafe_Counter_Glow", (CXs, 0.56, DZ_ + 0.25), 1.6, (1.0, 0.72, 0.40), 0.04)
 
     # ------------------------------------------------------------------ fireworks
     # a long show that grows: opening salvos (1010+), a build-up with simultaneous pairs (1560+) and a dense finale (1760-1990)

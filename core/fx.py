@@ -276,6 +276,177 @@ def create_sled_spray_plumes(collection, sled_empty, frame_start_run, frame_end_
     return puffs
 
 
+def create_snow_spray(collection, name, poses, ground, f_from, f_to, runner_pts, last_frame, seed=11, gravity=0.9, persist=False, crawl=0.0):
+    rng = random.Random(seed)
+    frames = sorted(f for f in poses if f_from <= f <= f_to)
+    bm = bmesh.new()
+    born = bm.verts.layers.float.new("born")
+    vel = bm.verts.layers.float_vector.new("vel")
+    size = bm.verts.layers.float.new("size")
+    life = bm.verts.layers.float.new("life")
+    grow = bm.verts.layers.float.new("grow")
+    tland = bm.verts.layers.float.new("tland")
+
+    def land_time(p0, w, rest):
+        tt = 0.0
+        while tt < 2.5:
+            tt += 0.01
+            x, y = p0.x + w.x * tt, p0.y + w.y * tt
+            zc = p0.z + w.z * tt - 0.5 * gravity * tt * tt
+            g_ = ground.z(x, y, default=None)
+            if g_ is not None and tt > 0.03 and zc <= g_ + rest:
+                return tt
+        return tt
+    prev_h = None
+    spds = []
+    n_spray = n_clump = 0
+    for (fa, fb) in zip(frames[:-1], frames[1:]):
+        if fb - fa > 6:
+            prev_h = None
+            continue
+        pa, pb = Vector(poses[fa][0]), Vector(poses[fb][0])
+        d = pb - pa
+        dt = (fb - fa) / 24.0
+        v = Vector((d.x, d.y, 0.0)) / dt
+        spd = v.length
+        gz = ground.z(pa.x, pa.y, default=None)
+        if spd < 0.03 or gz is None or pa.z - gz > 0.02:
+            prev_h = None
+            continue
+        spds.append(spd)
+        h = v.normalized()
+        side = Vector((h.y, -h.x, 0.0))
+        turn = 0.0
+        if prev_h is not None:
+            turn = min(1.0, abs(h.x * prev_h.y - h.y * prev_h.x) / max(dt, 1e-3) * 1.2)
+        prev_h = h
+        fast = max(0.0, min(1.0, (spd - 0.20) / 0.90))
+        ang = poses[fa][1][2]
+        c, sn = math.cos(ang), math.sin(ang)
+        for (lx, ly, lz) in runner_pts:
+            wx = pa.x + lx * c - ly * sn
+            wy = pa.y + lx * sn + ly * c
+            outward = 1.0 if lx > 0 else -1.0
+            exp_n = 6.0 * fast ** 1.6 + 3.5 * turn * fast + crawl * (1.0 - fast)
+            nn = int(exp_n) + (1 if rng.random() < exp_n - int(exp_n) else 0)
+            for k in range(nn):
+                vert = bm.verts.new((wx, wy, gz + 0.004))
+                u = rng.random()
+                vz = (0.05 + 0.22 * rng.random()) * (0.35 + 0.65 * fast)
+                vs = outward * (0.02 + 0.10 * rng.random()) * (1.0 + 1.2 * turn)
+                w = v * (0.25 + 0.25 * rng.random()) + side * vs
+                vert[born] = float(fa + rng.random() * (fb - fa))
+                vert[vel] = (w.x, w.y, vz)
+                vert[size] = (0.0022 + 0.0034 * u * u) * (0.70 + 0.50 * fast)
+                vert[life] = 1e5 if persist else 0.40 + 0.40 * rng.random()
+                vert[grow] = 0.0 if persist else 0.9
+                vert[tland] = land_time(Vector((wx, wy, gz + 0.004)), Vector(vert[vel]), 0.5 * vert[size])
+                n_spray += 1
+            p_cl = 0.10 + 0.45 * fast + 0.35 * turn + 0.06 * crawl * (1.0 - fast)
+            if rng.random() < p_cl:
+                lat = outward * (0.012 + 0.040 * rng.random()) * (1.0 + 0.8 * turn)
+                vert = bm.verts.new((wx + side.x * lat, wy + side.y * lat, gz + 0.001))
+                vert[born] = float(fa + rng.random() * (fb - fa))
+                vert[vel] = (side.x * outward * 0.035, side.y * outward * 0.035, 0.05 + 0.05 * rng.random())
+                vert[size] = 0.0018 + 0.0026 * rng.random()
+                vert[life] = 1e5
+                vert[grow] = 0.0
+                vert[tland] = land_time(Vector((wx + side.x * lat, wy + side.y * lat, gz + 0.001)), Vector(vert[vel]), 0.5 * vert[size])
+                n_clump += 1
+    if spds:
+        sp = sorted(spds)
+        print("[spray] speed BU/s min/median/max %.2f/%.2f/%.2f, puffs %d, clumps %d" % (sp[0], sp[len(sp) // 2], sp[-1], n_spray, n_clump))
+    me = bpy.data.meshes.new(name + "_Mesh")
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new(name, me)
+    collection.objects.link(obj)
+    obj.visible_shadow = True
+    tree = bpy.data.node_groups.new(name + "_GN", 'GeometryNodeTree')
+    tree.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
+    tree.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    N, L = tree.nodes, tree.links
+    gin, gout = N.new('NodeGroupInput'), N.new('NodeGroupOutput')
+
+    def named(attr, dtype):
+        n = N.new('GeometryNodeInputNamedAttribute')
+        n.data_type = dtype
+        n.inputs['Name'].default_value = attr
+        return n.outputs['Attribute']
+
+    def math_(op, a, b=None, clamp=False):
+        n = N.new('ShaderNodeMath')
+        n.operation = op
+        n.use_clamp = clamp
+        for i, x in enumerate((a, b)):
+            if x is None:
+                continue
+            if isinstance(x, (int, float)):
+                n.inputs[i].default_value = float(x)
+            else:
+                L.new(x, n.inputs[i])
+        return n.outputs['Value']
+
+    def vmath(op, a, b=None, scale=None):
+        n = N.new('ShaderNodeVectorMath')
+        n.operation = op
+        L.new(a, n.inputs[0])
+        if b is not None:
+            L.new(b, n.inputs[1])
+        if scale is not None:
+            if isinstance(scale, (int, float)):
+                n.inputs['Scale'].default_value = float(scale)
+            else:
+                L.new(scale, n.inputs['Scale'])
+        return n.outputs['Vector']
+    st = N.new('GeometryNodeInputSceneTime')
+    t = math_('DIVIDE', math_('SUBTRACT', st.outputs['Frame'], named("born", 'FLOAT')), 24.0)
+    velv = named("vel", 'FLOAT_VECTOR')
+    sepv = N.new('ShaderNodeSeparateXYZ')
+    L.new(velv, sepv.inputs['Vector'])
+    t_land = named("tland", 'FLOAT')
+    tm = math_('MINIMUM', math_('MAXIMUM', t, 0.0), t_land)
+    drop = math_('MULTIPLY', math_('MULTIPLY', tm, tm), -0.5 * gravity)
+    sepz = N.new('ShaderNodeVectorMath')
+    sepz.operation = 'MULTIPLY'
+    L.new(velv, sepz.inputs[0])
+    sepz.inputs[1].default_value = (1.0, 1.0, 0.0)
+    cz = N.new('ShaderNodeCombineXYZ')
+    L.new(drop, cz.inputs['Z'])
+    horiz = vmath('SCALE', sepz.outputs['Vector'], scale=tm)
+    vert_up = math_('MULTIPLY', sepv.outputs['Z'], 1.0)
+    cz2 = N.new('ShaderNodeCombineXYZ')
+    L.new(math_('MULTIPLY', vert_up, tm), cz2.inputs['Z'])
+    off = vmath('ADD', vmath('ADD', horiz, cz.outputs['Vector']), cz2.outputs['Vector'])
+    setp = N.new('GeometryNodeSetPosition')
+    L.new(gin.outputs[0], setp.inputs['Geometry'])
+    L.new(off, setp.inputs['Offset'])
+    u = math_('DIVIDE', t, named("life", 'FLOAT'))
+    alive = math_('GREATER_THAN', t, -0.0001)
+    fade = math_('MULTIPLY', math_('SUBTRACT', 1.0, u), 4.0, clamp=True)
+    gro = math_('ADD', 1.0, math_('MULTIPLY', math_('MINIMUM', math_('MAXIMUM', u, 0.0), 1.0), named("grow", 'FLOAT')))
+    sc = math_('MULTIPLY', math_('MULTIPLY', math_('MULTIPLY', named("size", 'FLOAT'), gro), fade), alive)
+    ico = N.new('GeometryNodeMeshIcoSphere')
+    ico.inputs['Radius'].default_value = 1.0
+    ico.inputs['Subdivisions'].default_value = 2
+    smooth_n = N.new('GeometryNodeSetShadeSmooth')
+    L.new(ico.outputs['Mesh'], smooth_n.inputs['Geometry'])
+    setm = N.new('GeometryNodeSetMaterial')
+    L.new(smooth_n.outputs['Geometry'], setm.inputs['Geometry'])
+    setm.inputs['Material'].default_value = get_snow_material()
+    iop = N.new('GeometryNodeInstanceOnPoints')
+    L.new(setp.outputs['Geometry'], iop.inputs['Points'])
+    L.new(setm.outputs['Geometry'], iop.inputs['Instance'])
+    sv = N.new('ShaderNodeCombineXYZ')
+    for ax, mult in (('X', 1.0), ('Y', 1.0), ('Z', 0.7)):
+        L.new(math_('MULTIPLY', sc, mult), sv.inputs[ax])
+    L.new(sv.outputs['Vector'], iop.inputs['Scale'])
+    L.new(iop.outputs['Instances'], gout.inputs[0])
+    mod = obj.modifiers.new("Spray", 'NODES')
+    mod.node_group = tree
+    return obj
+
+
 # ------------------------------------------------------------------------------ fireworks
 def create_firework_burst(collection, name, center, f0, color, radius=1.2, kind="sphere", n=130, seed=1, life=84, flash=True):
     """One firework: n tiny glowing sparks that fly out (shape-key 'Burst'), droop under gravity (shape-key 'Droop') and fade.

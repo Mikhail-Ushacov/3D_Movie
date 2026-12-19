@@ -146,6 +146,11 @@ if rebuild:
         if n in rebuild:
             print(f"[update] building {n}...")
             sc = fns[n](lib)
+            try:
+                from core import clip_tune
+                clip_tune.tune_scene(sc)
+            except Exception as exc:
+                print("[clip_tune]", repr(exc))
             wf_state.store_events(sc, timing.EVENTS)
             lap(f"build {n}")
     bpy.data.scenes.remove(tmp)

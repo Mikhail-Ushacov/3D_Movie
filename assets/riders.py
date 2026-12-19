@@ -1,7 +1,7 @@
 """Ground-following animation for people / vehicles on snow (skiers, boarders, sledders, groomers).
 Path = list of (x, y); motion is arc-length parameterised, so speed is exact and nothing slides sideways."""
 import math
-from mathutils import Vector
+from mathutils import Vector, Euler
 from core.compat import kf_obj, set_key_interp
 
 
@@ -76,15 +76,7 @@ def _smooth(vals, k):
 
 def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.45, pitch_gain=1.0, step=2,
                   air=None, hide_outside=True, extra_pitch=0.0, sit_tilt=0.0, s_fn=None, poses=None, yaw_off=0.0, anchors=None,
-                  smooth=7, air_dense=False):
-    """root: object (empty) whose origin is on the snow.  Faces -Y when yaw = 0.
-    air: list of dicts {f0, f1, h, flip (turns about X, +1 = forward), spin (turns about Z), roll (turns about Y)}
-         that add a ballistic hop and rotations (all return to 0 mod 2pi at the end).  Optional 'rot' = (u0, u1): the rotations only run
-         between these fractions of the flight (a trick that starts after take-off and is finished before the landing).
-         air_dense: key every frame inside the air windows (fast rotations stay smooth).
-    Heading / pitch / bank are computed for EVERY frame from a window of the path and then low-pass filtered, so the
-    rider glides instead of twitching (the old per-sample finite differences made sleds and skiers jitter).
-    The object is hidden (scale pop) outside [f0, f1]."""
+                  smooth=7, air_dense=False, clear=None, roll_pts=None):
     set_key_interp('BEZIER')
     path, cum = sample_path(pts)
     L = cum[-1]
@@ -122,18 +114,100 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
     Zs = _smooth(Z, 3)
     rate = [0.0] + [Hs[i] - Hs[i - 1] for i in range(1, len(Hs))]
     bank = _smooth([max(-carve, min(carve, -r * 9.0)) for r in rate], smooth)
+    for a in air:
+        if not a.get('hermite'):
+            continue
+        i0 = min(len(P) - 2, max(3, a['f0'] - f0))
+        i1 = min(len(P) - 1, max(i0 + 1, a['f1'] - f0))
+
+        def _sl(i):
+            ia, ib = max(0, i - 3), min(len(P) - 1, i + 3)
+            return (Z[ib] - Z[ia]) / max(1e-4, math.hypot(P[ib].x - P[ia].x, P[ib].y - P[ia].y))
+        Lf = sum(math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) for k in range(i0, i1))
+        a['H'] = dict(z0=Z[i0], z1=Z[i1], m0=_sl(i0) * Lf, m1=_sl(i1) * Lf, L=max(Lf, 1e-3))
+    for a in air:
+        if not a.get('ball'):
+            continue
+        i0 = min(len(P) - 2, max(5, a['f0'] - f0))
+        lo_ = max(4, i0 - 8)
+        i0 = max(range(lo_, min(len(P) - 2, i0 + 5)), key=lambda i: Z[i])
+        a['f0'] = fr[i0]
+        i1 = min(len(P) - 1, max(i0 + 2, a['f1'] - f0))
+        dist = lambda i, j: math.hypot(P[j].x - P[i].x, P[j].y - P[i].y)
+        vh = dist(i0 - 3, i0) / 3.0
+        z0 = Z[i0]
+        vz = (Z[i0] - Z[i0 - 3]) / 3.0
+        T = float(i1 - i0)
+        g = 2.0 * (z0 + vz * T - Z[i1]) / (T * T)
+        a['B'] = dict(i0=i0, i1=i1, z0=z0, vz=vz, g=g, vh=max(vh, 1e-5), rx0=-math.atan2(vz, max(vh, 1e-5)) * pitch_gain + extra_pitch, rx1=PIs[i1])
+        print("[ballistic] lip f%d -> land f%d: launch angle %.1f deg, climb %.4f/f, peak above lip %.3f, g=%.5f" % (
+            a['f0'], a['f1'], math.degrees(math.atan2(vz, max(vh, 1e-5))), vz, vz * vz / (2 * max(g, 1e-6)), g))
     keys = list(range(0, len(fr), step))
     if keys[-1] != len(fr) - 1:
         keys.append(len(fr) - 1)
+    if air:
+        ks = set(keys)
+        for a in air:
+            for ff in range(a['f0'] - 4, a['f1'] + 9):
+                if f0 <= ff <= f1:
+                    ks.add(ff - f0)
+        keys = sorted(ks)
     if air_dense:
         keys = sorted(set(keys) | {i for i, f_ in enumerate(fr) if any(a['f0'] - 2 <= f_ <= a['f1'] + 2 for a in air)})
     for i in keys:
         f = fr[i]
         p = P[i]
         zz = Zs[i] + lift
+        for a in air:
+            if a.get('ball') and a['f0'] - 8 <= f <= a['f1'] + 14:
+                zz = Z[i] + lift
         rx, ry, rz = PIs[i], bank[i], Hs[i] + yaw_off
         for a in air:
-            if a['f0'] <= f <= a['f1']:
+            if a.get('ball') and a['B']['i0'] - 48 <= i < a['B']['i0']:
+                ib = max(0, i - 3)
+                sb = (Z[i] - Z[ib]) / max(1e-4, math.hypot(P[i].x - P[ib].x, P[i].y - P[ib].y))
+                wb = (i - (a['B']['i0'] - 48)) / 10.0
+                wb = min(1.0, wb)
+                wb = wb * wb * (3 - 2 * wb)
+                rx = PIs[i] * (1 - wb) + (-math.atan(sb) * pitch_gain + extra_pitch) * wb
+        for a in air:
+            if a.get('ball') and a['f0'] <= f <= a['f1']:
+                B = a['B']
+                tau = float(f - a['f0'])
+                u = tau / float(max(1, a['f1'] - a['f0']))
+                zb = B['z0'] + B['vz'] * tau - 0.5 * B['g'] * tau * tau
+                zz = max(zz, zb + lift) if tau > 0 else zz
+                w_ = u * u * (3 - 2 * u)
+                rx = B['rx0'] * (1 - w_) + B['rx1'] * w_ + 0.0
+                e = ease(u, 'inout')
+                rx += 2 * math.pi * a.get('flip', 0.0) * e
+                rz += 2 * math.pi * a.get('spin', 0.0) * e
+                rz += a.get('yaw_swing', 0.0) * math.sin(math.pi * u)
+                ry += 2 * math.pi * a.get('roll', 0.0) * e
+                if a.get('pitch'):
+                    rx += a['pitch'] * math.sin(math.pi * u)
+                a['_rx_last'] = rx
+            elif a.get('ball') and a['f1'] < f <= a['f1'] + 8 and '_rx_last' in a:
+                w = (f - a['f1']) / 8.0
+                w = w * w * (3 - 2 * w)
+                rx = a['_rx_last'] * (1 - w) + rx * w
+            elif a['f0'] <= f <= a['f1'] and a.get('hermite'):
+                H = a['H']
+                u = (f - a['f0']) / float(max(1, a['f1'] - a['f0']))
+                h00, h10, h01, h11 = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u, -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+                bump = a.get('h', 0.0) * math.sin(math.pi * u) ** 2
+                zb = h00 * H['z0'] + h10 * H['m0'] + h01 * H['z1'] + h11 * H['m1'] + bump
+                dz = ((6 * u ** 2 - 6 * u) * H['z0'] + (3 * u ** 2 - 4 * u + 1) * H['m0'] + (-6 * u ** 2 + 6 * u) * H['z1']
+                      + (3 * u ** 2 - 2 * u) * H['m1'] + a.get('h', 0.0) * math.pi * math.sin(2 * math.pi * u))
+                zz = max(zz, zb + lift)
+                rx = -math.atan(dz / H['L']) * pitch_gain + extra_pitch
+                e = ease(u, 'inout')
+                rx += 2 * math.pi * a.get('flip', 0.0) * e
+                rz += 2 * math.pi * a.get('spin', 0.0) * e
+                ry += 2 * math.pi * a.get('roll', 0.0) * e
+                if a.get('pitch'):
+                    rx += a['pitch'] * math.sin(math.pi * u)
+            elif a['f0'] <= f <= a['f1']:
                 if 'z0' not in a:                       # ballistic arc from the lip height to the landing height
                     pa = P[min(len(P) - 1, max(0, a['f0'] - f0))]
                     pb = P[min(len(P) - 1, max(0, a['f1'] - f0))]
@@ -152,6 +226,27 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
                 ry += 2 * math.pi * a.get('roll', 0.0) * e
                 if a.get('pitch'):
                     rx += a['pitch'] * math.sin(math.pi * u)
+        if roll_pts and not any(a['f0'] <= f <= a['f1'] for a in air):
+            for _ in range(2):
+                R = Euler((rx, ry, rz), 'XYZ').to_matrix()
+                wl, wr = R @ Vector(roll_pts[0]), R @ Vector(roll_pts[1])
+                gl = ground.z(p.x + wl.x, p.y + wl.y, default=None)
+                gr = ground.z(p.x + wr.x, p.y + wr.y, default=None)
+                if gl is None or gr is None:
+                    break
+                diff = (zz + wl.z - gl) - (zz + wr.z - gr)
+                if abs(diff) > 0.03:
+                    break
+                ry -= diff / 0.09
+        if clear:
+            R = Euler((rx, ry, rz), 'XYZ').to_matrix()
+            need = 0.0
+            for cp in clear:
+                w = R @ Vector(cp)
+                g = ground.z(p.x + w.x, p.y + w.y, default=None)
+                if g is not None:
+                    need = max(need, g - (zz + w.z) + 0.0008)
+            zz += need
         kf_obj(root, f, loc=(p.x, p.y, zz), rot=(rx, ry, rz))
         if poses is not None:
             poses[f] = ((p.x, p.y, zz), (rx, ry, rz))

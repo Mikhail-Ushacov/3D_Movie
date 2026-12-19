@@ -93,6 +93,11 @@ def build_entire_winter_film(only=None):
         sc_built = fn(hero_lib)
         built.append(sc_built)
         try:
+            from core import clip_tune
+            clip_tune.tune_scene(sc_built)
+        except Exception as exc:
+            print("[clip_tune]", repr(exc))
+        try:
             from core import wf_state
             wf_state.store_events(sc_built, timing.EVENTS)
         except Exception as exc:
