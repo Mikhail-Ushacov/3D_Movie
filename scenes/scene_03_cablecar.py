@@ -27,6 +27,7 @@ from core.animation import (
 )
 from core.camera import add_shot
 from core.fx import create_falling_snow_system, create_steam_volume_box
+from core.trails import build_snow_track
 from core.terrain import GroundSampler, heightfield, fbm
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
@@ -155,9 +156,9 @@ def V_chain(f):
     if f < 700:
         u = (f - 400) / 300.0
         return slow + (fast - slow) * u * u * (3 - 2 * u)
-    if f < 1950:
+    if f < 2050:
         return fast
-    u = min(1.0, (f - 1950) / 350.0)
+    u = min(1.0, (f - 2050) / 350.0)
     return fast + (slow - fast) * u * u * (3 - 2 * u)
 
 
@@ -394,12 +395,18 @@ def build_scene_03(hero_lib):
     create_steam_volume_box(col_fx, "S03_Haze_Low", (0.0, 9.0, 1.2), (14.0, 14.0, 1.8), density=0.03, rise_speed=0.0)
     cz = ground.z(-1.8, -0.55)
     create_steam_volume_box(col_fx, "S03_Lodge_Smoke", (-1.80, -0.55, cz + 0.62), (0.16, 0.16, 0.30), density=2.4, rise_speed=0.05)
+    blizzard = create_steam_volume_box(col_fx, "S03_Blizzard", (-0.2, 8.6, 3.6), (9.0, 9.0, 5.0), density=0.0)
+    blz_density = next(l.from_node for l in blizzard.data.materials[0].node_tree.links
+                       if l.to_node.bl_idname == 'ShaderNodeVolumePrincipled' and l.to_socket.name == 'Density')
+    for fr, dens in ((2300, 0.0), (2350, 3.0), (2399, 10.0)):
+        blz_density.inputs[1].default_value = dens
+        blz_density.inputs[1].keyframe_insert("default_value", frame=fr)
 
     # ------------------------------------------------------------------ the endless chair loop
     set_key_interp('BEZIER')
     # light bulbs on every chair share one mesh -> they ride with the chair (always forward)
     bm = bmesh.new()
-    wire_a, wire_b, wire_c = (-0.0825, 0.056, 0.089), (0.0825, 0.056, 0.089), (0.0, 0.056, 0.185)
+    wire_a, wire_b, wire_c = (-0.078, 0.0535, 0.098), (0.078, 0.0535, 0.098), (0.0, 0.0535, 0.19)
     _limb(bm, wire_a, wire_c, 0.0012, 0.0012, 3, segs=4)
     _limb(bm, wire_b, wire_c, 0.0012, 0.0012, 3, segs=4)
     k = 0
@@ -460,6 +467,8 @@ def build_scene_03(hero_lib):
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
     animate_pigeon_idle(rig_pigeon, first, 150, (0.10, 0.24, 0.0), math.pi, head_pitch=0.10, **G)
     animate_capybara_idle(rig_capy, first, 150, (0.20, 0.16, 0.0), math.pi, head_pitch=0.10, **G)
+    def seat_lz(rig):
+        return 0.025 if rig is rig_pigeon else 0.013
     def seat_world(i, f, lx, ly=-0.002, lz=0.013):
         p, yaw, _ = chair_frame(i, f)
         c, s = math.cos(yaw), math.sin(yaw)
@@ -489,11 +498,11 @@ def build_scene_03(hero_lib):
             if u <= UA:
                 lz = zs + (APEX - zs) * math.sin(0.5 * math.pi * u / UA)
             else:
-                lz = 0.013 + (APEX - 0.013) * math.cos(0.5 * math.pi * (u - UA) / (1.0 - UA))
+                lz = seat_lz(rig) + (APEX - seat_lz(rig)) * math.cos(0.5 * math.pi * (u - UA) / (1.0 - UA))
             kf_obj(rig, f, loc=tuple(seat_world(0, f, lx, ly, lz)), rot=(0, 0, YAW_UP))
         for f in range(f_land + 2, F_BOARD, 4):
-            kf_obj(rig, f, loc=tuple(seat_world(0, f, lx)), rot=(0, 0, YAW_UP))
-        kf_obj(rig, F_BOARD, loc=tuple(seat_world(0, F_BOARD, lx)), rot=(0, 0, YAW_UP))
+            kf_obj(rig, f, loc=tuple(seat_world(0, f, lx, lz=seat_lz(rig))), rot=(0, 0, YAW_UP))
+        kf_obj(rig, F_BOARD, loc=tuple(seat_world(0, F_BOARD, lx, lz=seat_lz(rig))), rot=(0, 0, YAW_UP))
     pose_pigeon_seated(rig_pigeon, L_P - HOP, leg_angle=0.0, lean=0.0, wing_spread=0.0)
     pose_capybara_seated(rig_capy, L_C - HOP, lean=0.0, foot_tuck=0.0)
     kf_bone(rig_capy, "arm.L", L_C - HOP, rot=(0.0, 0.0, 0.0))
@@ -509,7 +518,7 @@ def build_scene_03(hero_lib):
         con.inverse_matrix = chair_mat.inverted()
         kf_constraint(rig, "RideChair", first, 0.0)
         kf_constraint(rig, "RideChair", F_BOARD + 1, 1.0)
-        kf_obj(rig, F_BOARD + 1, loc=tuple(seat_world(0, F_BOARD, lx)), rot=(0, 0, YAW_UP))
+        kf_obj(rig, F_BOARD + 1, loc=tuple(seat_world(0, F_BOARD, lx, lz=seat_lz(rig))), rot=(0, 0, YAW_UP))
     for f in range(380, last + 1, 8):
         sec = f / 24.0
         kf_bone(rig_pigeon, "head", f, rot=(0.06 * math.sin(sec * 1.4), 0.0, 0.24 * math.sin(sec * 0.7)))
@@ -556,32 +565,44 @@ def build_scene_03(hero_lib):
             continue
         pts = run_pts(r[0] + rng.uniform(-0.1, 0.1), r[1], r[2], r[3] + rng.uniform(-0.4, 0.4))
         nm = f"S03_{kind}{j}"
+        poses = {}
         if kind == 'sled':
-            sled = build_wooden_sled(col_life, nm + "_Sled", scale=1.0)
+            sled = build_wooden_sled(col_life, nm + "_Sled", scale=1.0, rope=False, push_handle=False)
             pr = random_person(col_life, nm, rng, pose="sit", scale=0.85)
             pr["root"].parent = sled
             pr["root"].location = (0.0, 0.012, 0.042)
             person_ride_pose(pr, max(f0, first), min(f0 + dur, last), 'sled', seed=j)
-            animate_rider(sled, ground, pts, f0, f0 + dur, 'lin', lift=0.0, carve=0.30)
+            animate_rider(sled, ground, pts, f0, f0 + dur, 'lin', lift=0.0, carve=0.30, poses=poses)
         else:
             pr = random_person(col_life, nm, rng, gear=kind, pose="crouch", scale=0.9)
             if kind == 'board':
                 pr["root"].rotation_euler = (0, 0, 0)
             person_ride_pose(pr, max(f0, first), min(f0 + dur, last), kind, seed=j)
-            animate_rider(pr["root"], ground, pts, f0, f0 + dur, 'lin', lift=0.0, carve=0.45,
+            animate_rider(pr["root"], ground, pts, f0, f0 + dur, 'lin', lift=0.0, carve=0.45, poses=poses,
                           air=[{'f0': f0 + int(dur * 0.55), 'f1': f0 + int(dur * 0.55) + 14, 'h': 0.03, 'spin': 0.0}] if rng.random() < 0.5 else None)
+        build_snow_track(col_fx, nm + "_Track", poses, ground, {'sled': [-0.045, 0.045], 'ski': [-0.035, 0.035], 'board': [0.0]}[kind],
+                         max(f0, first), min(f0 + dur, last), timing.total())
     # the groomer climbing a side piste, and snowmobiles on the base road
     g = build_groomer(col_life, "S03_Groomer", scale=1.3)
+    gposes = {}
     beacon = add_point_glow(col_life, "S03_Groomer_Beacon", (0, 0, 0), 0.6, (1.0, 0.55, 0.1), 0.01)
     gpts = [(2.35, 0.3), (2.45, 2.5), (2.30, 5.0), (2.45, 8.0)]
-    animate_rider(g, ground, gpts, first + 20, last - 20, 'lin', carve=0.1, pitch_gain=0.9, step=6)
+    animate_rider(g, ground, gpts, first + 20, last - 20, 'lin', carve=0.1, pitch_gain=0.9, step=6, poses=gposes)
+    build_snow_track(col_fx, "S03_Groomer_Track", gposes, ground, [-0.10, 0.10], first + 20, last - 20, timing.total())
     beacon.parent = g
     beacon.location = (0, 0.02 / 1.3, 0.16)
+    for o_ in (g, beacon):
+        o_.hide_render = False
+        o_.keyframe_insert("hide_render", frame=2329)
+        o_.hide_render = True
+        o_.keyframe_insert("hide_render", frame=2330)
     sm = build_snowmobile(col_life, "S03_Snowmobile_Run", scale=1.5, srgb=(0.9, 0.35, 0.08))
+    smposes = {}
     drv = random_person(col_life, "S03_SledDriver", rng, pose="sit", scale=0.85)
     drv["root"].parent = sm
     drv["root"].location = (0.0, 0.045, 0.062)
-    animate_rider(sm, ground, [(2.6, -0.6), (3.2, 1.2), (2.9, 3.5), (3.5, 5.5)], 700, 1500, 'inout', carve=0.15, step=6)
+    animate_rider(sm, ground, [(2.6, -0.6), (3.2, 1.2), (2.9, 3.5), (3.5, 5.5)], 700, 1500, 'inout', carve=0.15, step=6, poses=smposes)
+    build_snow_track(col_fx, "S03_Snowmobile_Track", smposes, ground, [-0.06, 0.06], 700, 1500, timing.total())
     for i in range(6):
         b = build_flying_bird(col_life, f"S03_Bird{i}", srgb=(0.25, 0.28, 0.34), scale=2.4)
         fly_bird(b, [(first + 20 * i, (-3.0 + 0.3 * i, -1.0, 2.6 + 0.1 * i)), (800 + 20 * i, (-0.5, 3.0, 3.6 + 0.1 * i)), (1700 + 20 * i, (1.7, 8.0, 5.0))],

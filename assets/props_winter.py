@@ -291,7 +291,7 @@ def build_lift_tower(col, name, loc, height, masts=(-0.20, 0.56), sheaves=(0.0, 
 
 
 # ------------------------------------------------------------------ sled (new, solid, one piece)
-def build_wooden_sled(col, name, loc=(0, 0, 0), rot_z=0.0, scale=1.0, rope=True):
+def build_wooden_sled(col, name, loc=(0, 0, 0), rot_z=0.0, scale=1.0, rope=True, push_handle=None):
     """Classic sled ~0.22 long x 0.10 wide.  Faces -Y; origin on the snow under the seat centre.
     Two curled steel runners, 4 posts per runner, 7 seat slats, cross braces, pull rope with handle."""
     bm = bmesh.new()
@@ -326,6 +326,8 @@ def build_wooden_sled(col, name, loc=(0, 0, 0), rot_z=0.0, scale=1.0, rope=True)
     # front bow (steering bar) and cross braces
     _box_to_bm(bm, (0, -0.088, seat_z - 0.013), (Wd, 0.007, 0.007), 0)
     _box_to_bm(bm, (0, 0.082, seat_z - 0.013), (Wd, 0.007, 0.007), 0)
+    if push_handle is None:
+        push_handle = not rope
     # pull rope
     if rope:
         prev = (0.0, -0.100, seat_z - 0.010)
@@ -335,7 +337,7 @@ def build_wooden_sled(col, name, loc=(0, 0, 0), rot_z=0.0, scale=1.0, rope=True)
             _limb(bm, prev, p, 0.0016, 0.0016, 2, segs=4)
             prev = p
         _sphere(bm, prev, (0.005, 0.005, 0.005), 2, 1)
-    else:                                   # wooden push handle at the back instead of a rope
+    if push_handle:                         # wooden push handle at the back instead of a rope
         for sx in (-0.040, 0.040):
             _limb(bm, (sx, 0.100, seat_z), (sx, 0.112, seat_z + 0.060), 0.0028, 0.0028, 1, segs=6)
         _limb(bm, (-0.040, 0.112, seat_z + 0.060), (0.040, 0.112, seat_z + 0.060), 0.0030, 0.0030, 1, segs=6)

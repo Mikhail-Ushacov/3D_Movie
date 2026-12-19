@@ -710,17 +710,13 @@ def build_chairlift_seat(collection, name_prefix="Chairlift", location=(0.0, 0.0
     collection.objects.link(root)
 
     bm = bmesh.new()
-    # Suspension hanger arm going up to cable clamp at z = +0.26
-    _box_to_bm(bm, (0.0, 0.055, 0.145), (0.016, 0.016, 0.23), mat_idx=0)
+    _box_to_bm(bm, (0.0, 0.055, 0.128), (0.016, 0.016, 0.264), mat_idx=0)
     _box_to_bm(bm, (0.0, 0.032, 0.255), (0.022, 0.064, 0.018), mat_idx=0)
-    _box_to_bm(bm, (0.0, 0.025, 0.022), (0.165, 0.018, 0.016), mat_idx=0)
+    _box_to_bm(bm, (0.0, 0.0225, 0.002), (0.016, 0.065, 0.008), mat_idx=0)
     # Wooden seat slats & red backrest cushion
     for sy in (-0.030, -0.005, 0.020):
         _box_to_bm(bm, (0.0, sy, 0.008), (0.165, 0.020, 0.008), mat_idx=1)
-    _box_to_bm(bm, (0.0, 0.042, 0.055), (0.165, 0.018, 0.068), mat_idx=2)
-    # Side armrests
-    for sx in (-0.082, 0.082):
-        _box_to_bm(bm, (sx, 0.002, 0.038), (0.010, 0.090, 0.010), mat_idx=0)
+    _box_to_bm(bm, (0.0, 0.042, 0.070), (0.165, 0.018, 0.068), mat_idx=2)
 
     seat_obj, _ = finalize_mesh(bm, name_prefix + "_Seat_Mesh", name_prefix + "_Seat", collection, smooth=False)
     bm.free()
