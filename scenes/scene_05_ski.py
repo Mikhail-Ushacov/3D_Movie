@@ -1031,7 +1031,8 @@ def build_scene_05(hero_lib):
         c, s = math.cos(yaw), math.sin(yaw)
         return Vector((p.x + lx * c - ly * s, p.y + lx * s + ly * c, p.z - CAB_DROP + lz))
     SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.050)
-    pose_pigeon_seated(rig_pigeon, first, leg_angle=1.18, lean=0.06)
+    TAIL_TUCK = math.radians(105.0)                # tail folded up inside the cabin so it stays clear of the back panel
+    pose_pigeon_seated(rig_pigeon, first, leg_angle=1.18, lean=0.06, tail_tuck=TAIL_TUCK)
     pose_capybara_seated(rig_capy, first, lean=0.03)
     p1, y1, _ = cab_frame(0, first)
     cab_mat = Matrix.Translation(Vector((p1.x, p1.y, p1.z - CAB_DROP))) @ Matrix.Rotation(y1, 4, 'Z')
@@ -1083,8 +1084,8 @@ def build_scene_05(hero_lib):
         door = cab_world(F_STOP, DOOR_LX - 0.04, -0.02, 0.0)
         door.z = zat(door.x, door.y) + 0.004
         if kind == "pigeon":
-            pose_pigeon_seated(rig, f0, leg_angle=1.18, lean=0.06)
-            pose_pigeon_seated(rig, f0 + 10, leg_angle=0.0, lean=0.0)
+            pose_pigeon_seated(rig, f0, leg_angle=1.18, lean=0.06, tail_tuck=TAIL_TUCK)
+            pose_pigeon_seated(rig, f0 + 10, leg_angle=0.0, lean=0.0, tail_tuck=0.0)
             key_pigeon_root_drop(rig, f0 + 10, 0.0)
             for b in ("leg.L", "leg.R", "foot.L", "foot.R", "pelvis", "wing_upper.L", "wing_upper.R"):
                 kf_bone(rig, b, f0 + 10, rot=(0.0, 0.0, 0.0))
