@@ -25,7 +25,11 @@ out/
 *.avi
 !assets/baked/*.png
 
-# Heavy audio assets (reproducible via tools/build_sound_library.py and build_all.py)
+# Heavy audio assets (reproducible via tools/build_sound_library.py and build_all.py).
+# The ~190 files that the final mix (core/cue_sheet.py -> tools/mix_soundtrack.py) really uses are listed in
+# sounds/RENDER_FILES.txt and are tracked anyway (git add -f); everything else in these folders stays local.
+# New file needed by the cue sheet?  add its path to RENDER_FILES.txt and run:
+#   git add -f --pathspec-from-file=sounds/RENDER_FILES.txt
 sounds/music/
 sounds/ambience/
 sounds/sfx/
@@ -39,6 +43,7 @@ sounds/custom/*
 !sounds/custom/README.txt
 *.npy
 *.part
+*.tmp
 
 # Logs & scratch output
 *.log
