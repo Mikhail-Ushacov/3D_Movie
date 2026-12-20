@@ -1657,7 +1657,7 @@ class HeroAssetLibrary:
             phase = (row_idx % 2) * math.pi
             for col_idx in range(n_cols):
                 th = 2.0 * math.pi * col_idx / n_cols
-                knit_bump = 0.0010 * fuzz_w * math.cos(20.0 * th + phase * 0.25)
+                knit_bump = 0.0015 * fuzz_w * math.cos(20.0 * th + phase * 0.25)   # knitted rib relief (hat: 0.0012)
                 drape = 0.0012 * ((1.0 - t_height) ** 1.4) * math.cos(6.0 * th + 0.3)
                 front_fac = max(0.0, -math.sin(th))
                 collar_dip = -0.0045 * (t_height ** 2) * (front_fac ** 1.8)
@@ -1693,14 +1693,14 @@ class HeroAssetLibrary:
 
         img_col, img_disp = _paint_knit_texture(
             "Tex_Poncho_Mohair",
-            base_srgb=(0.715, 0.725, 0.755),
-            dark_srgb=(0.595, 0.605, 0.635),
-            light_srgb=(0.835, 0.845, 0.875),
-            n_cols=18, n_rows=10, fuzzy=True,
+            base_srgb=(0.690, 0.700, 0.735),
+            dark_srgb=(0.470, 0.482, 0.530),
+            light_srgb=(0.820, 0.830, 0.865),
+            n_cols=20, n_rows=12, fuzzy=False,      # same stitch grid / pattern as the pigeon's hat
         )
         mat_poncho = _create_yarn_material(
-            "Mat_Poncho_Mohair", img_col, img_disp,
-            bump_strength=0.32, sheen_w=0.95, sss_w=0.14,
+            "Mat_Poncho_Knit", img_col, img_disp,
+            bump_strength=0.35, sheen_w=0.90, sss_w=0.06,
             sheen_tint=(0.95, 0.96, 0.99)
         )
         mesh.materials.append(mat_poncho)
@@ -1729,11 +1729,11 @@ class HeroAssetLibrary:
 
         ps_poncho = add_hair_system(
             obj, name="PS_Poncho_Mohair", vg_density="VG_Poncho_MohairFuzz",
-            material_slot_1based=1, count=1100, hair_length=0.0085,
-            radius_scale=0.00010, kink='CURL', kink_amplitude=0.0036,
-            kink_frequency=3.6, roughness_random=0.0038,
-            child_nbr=5, rendered_child_count=12, display_percentage=100, tip_radius=0.16, hair_step=6
-        )
+            material_slot_1based=1, count=750, hair_length=0.0032,
+            radius_scale=0.00014, kink='CURL', kink_amplitude=0.0012,
+            kink_frequency=3.0, roughness_random=0.0016,
+            child_nbr=4, rendered_child_count=10, display_percentage=100, tip_radius=0.25, hair_step=4
+        )   # short wool fuzz like the hat's dome: the knitted stitches stay readable
         ps_poncho.settings.use_fake_user = True
 
         return {
