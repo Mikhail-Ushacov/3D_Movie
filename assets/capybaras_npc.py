@@ -1028,7 +1028,17 @@ def animate_realistic_capybara(rig, f0, f1, seed=0, step=12, look=0.35, breathe=
             kf_bone(rig, "body", f, scale=(1.0, 1.0, 1.0 + 0.010 * math.sin(sec * 1.8 + ph)))
 
 
-def animate_realistic_walk(rig, pts, f0, f1, yaw_end, scale, ground_z=0.0, step=3):
+def stone_rise(x, y, bumps):
+    """Height the body rides at (x, y) over flat stones given as (x, y, radius, top)."""
+    rise = 0.0
+    for bx, by, br, bh in bumps:
+        dist = math.hypot(x - bx, y - by)
+        if dist < br + 0.14:
+            rise = max(rise, bh * min(1.0, (br + 0.14 - dist) / 0.14))
+    return rise
+
+
+def animate_realistic_walk(rig, pts, f0, f1, yaw_end, scale, ground_z=0.0, step=3, bumps=()):
     """Walk of a standing capybara (pose 'stand' = real leg bones) along the polyline pts (x, y), eased in / out,
     lateral-sequence gait: each foreleg follows the hind leg of its side by a quarter cycle; the legs' phase follows
     the DISTANCE walked (no sliding feet), small body bob, head nodding.  Ends standing still facing yaw_end."""
@@ -1064,7 +1074,8 @@ def animate_realistic_walk(rig, pts, f0, f1, yaw_end, scale, ground_z=0.0, step=
         env = min(1.0, speed * 1.6)
         ph = 2 * math.pi * d / cycle
         a_leg = 0.38 * env
-        kf_obj(rig, f, loc=(pos[0], pos[1], ground_z + 0.0008 * scale * abs(math.sin(ph)) * env),
+        bump = stone_rise(pos[0], pos[1], bumps)
+        kf_obj(rig, f, loc=(pos[0], pos[1], ground_z + bump + 0.0008 * scale * abs(math.sin(ph)) * env),
                rot=(0.0, 0.025 * math.sin(ph) * env, hd))
         kf_bone(rig, "foot.L", f, rot=(a_leg * math.sin(ph), 0.0, 0.0))
         kf_bone(rig, "foot.R", f, rot=(-a_leg * math.sin(ph), 0.0, 0.0))

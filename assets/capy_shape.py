@@ -118,13 +118,13 @@ def eye_centres(frame, embed=0.5):
 
 
 # ------------------------------------------------------------------ poses
-def _foot(p, c, n_toes, toe_len=2.0):
+def _foot(p, c, n_toes, toe_len=1.4, toe_dir=-1.0):
     """Foot pad + webbed toes (the dark hoof-like nails come from the zone colour)."""
     x, y, z = c
     d = ell(p, (x, y, z), (4.4, 6.0, 2.5))
     for k in range(n_toes):
         dx = (k - (n_toes - 1) / 2.0) * 2.4
-        d = smin(d, ell(p, (x + dx, y - 5.6, 1.5), (1.25, toe_len, 1.45)), 1.2)
+        d = smin(d, ell(p, (x + dx, y + toe_dir * 5.6, 1.5), (1.25, toe_len, 1.45)), 1.2)
     return d
 
 
@@ -147,7 +147,7 @@ def _pose_stand():
             fl = smin(fl, _foot(p, (s * 12.5, -10.5, 2.4), 4), 2.0)
             hl = ell(p, (s * 16.5, 40, 33), (10.5, 20, 23))                         # thigh (inside the rump)
             hl = smin(hl, rcone(p, (s * 16.0, 49, 23), (s * 15.0, 52, 4.0), 6.8, 4.2), 4)
-            hl = smin(hl, _foot(p, (s * 14.8, 46.5, 2.4), 3, 2.4), 2.0)
+            hl = smin(hl, _foot(p, (s * 14.8, 46.5, 2.4), 3, 1.8, 1.0), 2.0)
             d = fl if d is None else np.minimum(d, fl)
             d = np.minimum(d, hl)
         return d
@@ -176,7 +176,7 @@ def _pose_sit():
             fl = smin(fl, _foot(p, (s * 12.8, -18.5, 2.4), 4), 2.0)
             hl = ell(p, (s * 21, 24, 24), (11, 21, 19))                              # thigh on the side of the haunch
             hl = smin(hl, rcone(p, (s * 21, 38, 9), (s * 18, 14, 4.5), 7.0, 4.6), 4)  # shin flat on the ground
-            hl = smin(hl, _foot(p, (s * 17.5, 9.0, 2.4), 3, 2.4), 2.0)
+            hl = smin(hl, _foot(p, (s * 17.5, 9.0, 2.4), 3, 1.8, 1.0), 2.0)
             d = fl if d is None else np.minimum(d, fl)
             d = np.minimum(d, hl)
         return d
@@ -203,7 +203,7 @@ def _pose_loaf():
             fl = rcone(p, (s * 13, -18, 14), (s * 12, -27, 3.0), 6.5, 4.0)              # forearm folded forward
             fl = smin(fl, _foot(p, (s * 12, -29, 2.4), 4), 2.0)
             hl = ell(p, (s * 21, 38, 12), (9, 15, 10))
-            hl = smin(hl, _foot(p, (s * 19, 24, 2.4), 3, 2.4), 2.5)
+            hl = smin(hl, _foot(p, (s * 19, 24, 2.4), 3, 1.8, 1.0), 2.5)
             d = fl if d is None else np.minimum(d, fl)
             d = np.minimum(d, hl)
         return d
@@ -427,7 +427,7 @@ def build_geometry(pose, h=0.75):
     head_m = 1.0 - ss(-0.5, 5.0, d_hd - np.minimum(d_tor, d_leg))
     leg_m = 1.0 - ss(-0.5, 4.0, d_leg - np.minimum(d_tor, d_hd))
     # fur zones RGBA: R dark skin / short dark hair, G light underside, B dorsal, A bare black skin (nostrils, lids)
-    feet = leg_m * ss(30.0, 10.0, verts[:, 2])
+    feet = leg_m * ss(14.0, 6.0, verts[:, 2])
     muzzle = head_m * ss(-6.0, -24.0, ql[:, 1])
     nose = head_m * ss(-21.5, -25.0, ql[:, 1]) * ss(-5.0, 1.5, ql[:, 2])
     ear = 1.0 - ss(0.2, 1.8, sh.d_ears(verts))
@@ -460,7 +460,7 @@ def build_geometry(pose, h=0.75):
     for nm, (a, b) in (("arm.L", sh.front_legs[0]), ("arm.R", sh.front_legs[1]),
                        ("foot.L", sh.hind_legs[0]), ("foot.R", sh.hind_legs[1])):
         dd, t = _seg_dist(verts, a, b)
-        lm = (1.0 - ss(-0.5, 4.0, d_leg - d_tor)) * (1.0 - ss(7.0, 12.0, dd))
+        lm = (1.0 - ss(-0.5, 4.0, d_leg - d_tor)) * (1.0 - ss(10.0, 15.0, dd))
         limbs[nm] = lm * ss(0.05, 0.35, t)
     return dict(shape=sh, verts=verts, quads=quads, normals=n, zones=zones, flow=flow, density=dens,
                 t_head=t_head.astype(F32), ears=ears_w, snout=snout.astype(F32), limbs=limbs, eyes=eyes,

@@ -42,7 +42,7 @@ from assets.props_onsen import (
 )
 from assets.people import build_person, animate_driver
 from assets.capybaras_npc import (
-    create_realistic_capybara, animate_realistic_capybara, animate_realistic_walk, animate_bather_idle, head_crown,
+    create_realistic_capybara, animate_realistic_capybara, animate_realistic_walk, stone_rise, animate_bather_idle, head_crown,
 )
 from core.continuity import TAXI_SCALE, door_closeup, SKY_DIR, SKY_LENS
 
@@ -50,6 +50,7 @@ SCENE = "02_Onsen_Courtyard"
 Z_ROAD = -0.0225                      # road surface (sidewalks / courtyard are at z = 0)
 TAXI_STOP = (-0.215, -0.35, Z_ROAD)   # the taxi of scene 1 (same size, door close-up is the match cut)
 GX = 0.90                             # gate / front wall x
+STEP_STONES = [(1.05, -0.25), (1.25, -0.12), (1.45, 0.06), (1.62, 0.22), (1.82, 0.36), (2.05, 0.50), (2.30, 0.68), (2.45, 0.82)]
 POOL_C = (2.03, -0.5)          # pool rocks span x 1.12..2.94: they must stay clear of the ryokan's porch (x >= 3.07)
 POOL_RX, POOL_RY = 0.655, 0.55
 WATER_Z = 0.016
@@ -116,8 +117,7 @@ def _build_world(col, rng):
     build_wood_fence(col, "Onsen_Fence_S", (1.35, -1.04), (1.9, -1.04), h=0.07)   # south-west rim of the pool, in front of the bath house
 
     # stepping stones: gate -> pool -> garden
-    pts = [(1.05, -0.25), (1.25, -0.12), (1.45, 0.06), (1.62, 0.22), (1.82, 0.36), (2.05, 0.50), (2.30, 0.68), (2.45, 0.82)]
-    build_stepping_stones(col, "Onsen_Path", pts, ground, rng)
+    build_stepping_stones(col, "Onsen_Path", STEP_STONES, ground, rng)
     pts2 = [(2.9 + 0.15 * i, 0.05 + 0.02 * ((-1) ** i)) for i in range(-1, 4)]
     # stone lanterns
     for i, (x, y, s) in enumerate(((1.02, -0.52, 1.1), (1.02, 0.02, 1.1), (1.68, 0.55, 1.0), (3.0, 0.55, 1.1), (2.2, 1.7, 1.0), (3.25, 1.55, 1.0), (1.4, -1.35, 1.0))):
@@ -339,9 +339,11 @@ def build_scene_02(hero_lib):
     kf_obj(rig_small, 1, loc=(0.95, -0.6, -3.0), rot=(0, 0, 0))
     kf_obj(rig_small, 2159, loc=(0.95, -0.6, -3.0), rot=(0, 0, 0))
     set_key_interp('CONSTANT')
-    kf_obj(rig_small, 2160, loc=(GX + 0.05, -0.50, 0.0), rot=(0, 0, yaw_for_neg_y(0.3, 1.0)))
+    arrive_bumps = [(x, y, 0.065, 0.011) for x, y in STEP_STONES]
+    kf_obj(rig_small, 2160, loc=(0.98, -0.20, stone_rise(0.98, -0.20, arrive_bumps)), rot=(0, 0, math.atan2(0.14, -0.10)))
     set_key_interp('BEZIER')
-    animate_realistic_walk(rig_small, [(GX + 0.05, -0.50), (1.0, -0.28), (1.22, -0.05), (1.26, 0.50), PH_POS], 2161, 2330, PH_YAW, PH_SCALE)
+    animate_realistic_walk(rig_small, [(0.98, -0.20), (1.12, -0.10), (1.20, 0.20), (1.26, 0.50), PH_POS], 2161, 2330, PH_YAW, PH_SCALE,
+                           bumps=arrive_bumps)
     timing.add_event("steps", 2160, dur=170)
     kf_obj(rig_small, 3600, loc=(PH_POS[0], PH_POS[1], 0.0), rot=(0, 0, PH_YAW))
     # tripod folded -> unfolded
@@ -526,9 +528,13 @@ def build_scene_02(hero_lib):
              [(2160, (0.95, -0.35, 0.05)), (2250, (1.10, 0.15, 0.05)), (2330, (1.25, 0.95, 0.07))],
              lens=28.0, fstop=5.0, seed=14, **S)
     add_shot(scene, col_cams, "15_Tripod", 2331,
-             [(2331, (0.98, 0.72, 0.14)), (2420, (0.99, 0.78, 0.17)), (2520, (1.00, 0.84, 0.20))],
-             [(2331, (1.32, 1.15, 0.14)), (2520, (1.34, 1.18, 0.16))],
+             [(2331, (0.98, 0.72, 0.14)), (2420, (0.99, 0.78, 0.17)), (2479, (1.00, 0.84, 0.20))],
+             [(2331, (1.32, 1.15, 0.14)), (2479, (1.34, 1.18, 0.16))],
              lens=34.0, fstop=4.5, seed=15, **S)
+    add_shot(scene, col_cams, "15b_PawRaise", 2480,
+             [(2480, (1.42, 1.02, 0.24)), (2520, (1.42, 1.02, 0.24))],
+             [(2480, (1.12, 1.20, 0.08)), (2520, (1.12, 1.20, 0.08))],
+             lens=42.0, fstop=4.5, seed=15, **S)
     add_shot(scene, col_cams, "16_GroupWide", 2521,
              [(2521, (1.05, 0.45, 0.20)), (2610, (1.08, 0.55, 0.20)), (2680, (1.10, 0.62, 0.20))],
              [(2521, (2.3, 1.1, 0.13)), (2680, (2.3, 1.18, 0.14))],
