@@ -130,4 +130,5 @@ blender -b film.blend --python tools/noise_probe.py -- 640x360 01:870 03:700 --v
 Чтобы подменить синтезированную музыку или отдельные эффекты своими файлами, положите их в sounds/custom/ (формат имён указан в sounds/custom/README.txt).
 Подробный каталог подобранных треков и SFX для ручного сведения описан в sounds/README.md и sounds/GUIDE.md.
 Проверка лицензий музыки: `sounds/MUSIC_LICENSES.md`.
+Финальный звук собирает `py -3 tools/mix_soundtrack.py` по `core/cue_sheet.py` (данные анимации — `render/audio/motion_cues.json` из `tools/probe_motion_cues.py`); что звучит, что проверить на слух и чего не хватает — `sounds/AUDIO_REWORK_2026-12-20.md`.
 Скрипты управления звуковой библиотекой находятся в tools/build_sound_library.py, tools/generate_library_sfx.py, tools/make_sound_guide.py, tools/verify_sound_library.py.

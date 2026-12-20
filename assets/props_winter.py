@@ -839,12 +839,20 @@ def build_gondola_cabin(col, name, rgb=(0.80, 0.10, 0.10), tight=False, doorway=
             _box_to_bm(bm, (0, sy, 0.0725), (W - 0.016, 0.016, 0.005), 0)                  # front / back sill
             _box_to_bm(bm, (0, sy, H - 0.008), (W - 0.016, 0.016, 0.016), 0)               # front / back header
         for sx in (-W / 2 + 0.008, W / 2 - 0.008):
-            _box_to_bm(bm, (sx, 0, 0.0725), (0.016, D - 0.016, 0.005), 0)                  # side sills
+            if not doorway:
+                _box_to_bm(bm, (sx, 0, 0.0725), (0.016, D - 0.016, 0.005), 0)              # side sills
+            else:                                                                           # sills stop at the doorway (|y| < 0.06)
+                for ya, yb in ((-(D - 0.016) / 2, -0.060), (0.060, (D - 0.016) / 2)):
+                    _box_to_bm(bm, (sx, (ya + yb) / 2, 0.0725), (0.016, yb - ya, 0.005), 0)
             _box_to_bm(bm, (sx, 0, H - 0.008), (0.016, D - 0.016, 0.016), 0)               # side headers
         # glass: from the sill to the header (overlapping both) and between the posts
         _box_to_bm(bm, (0, D / 2 - 0.008, 0.1525), (W - 0.016, 0.004, H - 0.016 - 0.0725 + 0.006), 3)
         for sx in (-W / 2 + 0.008, W / 2 - 0.008):
-            _box_to_bm(bm, (sx, 0, 0.1525), (0.004, D - 0.016, H - 0.016 - 0.0725 + 0.006), 3)
+            if not doorway:
+                _box_to_bm(bm, (sx, 0, 0.1525), (0.004, D - 0.016, H - 0.016 - 0.0725 + 0.006), 3)
+            else:
+                for ya, yb in ((-(D - 0.016) / 2, -0.060), (0.060, (D - 0.016) / 2)):
+                    _box_to_bm(bm, (sx, (ya + yb) / 2, 0.1525), (0.004, yb - ya, H - 0.016 - 0.0725 + 0.006), 3)
         _box_to_bm(bm, (0, 0, H - 0.002), (W - 0.06, 0.012, 0.004), 4)                      # strip light touching the roof
     else:
         # bench + cushion

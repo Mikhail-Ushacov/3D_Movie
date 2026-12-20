@@ -160,6 +160,8 @@ def tune_scene(sc, verbose=True):
     for cam, f0, f1 in shots(sc):
         fm = forward_min(tree, Rig(cam), f0, f1)
         near = min(NEAR_MAX, max(NEAR_MIN, SAFETY * fm))
+        if "wf_near" in cam.data:                      # shots that go right up to an ANIMATED surface (the tree only holds static meshes)
+            near = float(cam.data["wf_near"])
         cam.data.clip_start = near
         out[cam.name] = (round(fm, 4), round(near, 4))
     if verbose:

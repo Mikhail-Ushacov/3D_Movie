@@ -197,6 +197,108 @@ def create_falling_snow_system(
     return created
 
 
+def add_camera_veil(collection, cam, name, rgb_lin, alpha_keys, dist=0.04, size=0.3):
+    """A flat emissive sheet parented to a camera, `dist` in front of the lens (nearer than any surface the shot goes up to).  alpha_keys =
+    [(frame, 0..1)] (linear).  It lets two shots that end / start on the same solid colour (a close-up of a wall lit differently in two
+    scenes) meet on EXACTLY the same colour, so the cross-dissolve between them has no seam."""
+    bm = bmesh.new()
+    h = size / 2.0
+    vs = [bm.verts.new(p) for p in ((-h, -h, 0.0), (h, -h, 0.0), (h, h, 0.0), (-h, h, 0.0))]
+    bm.faces.new(vs)
+    me = bpy.data.meshes.new(name + "_Mesh")
+    bm.to_mesh(me)
+    bm.free()
+    mat = bpy.data.materials.new(name + "_Mat")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    em = nt.nodes.new('ShaderNodeEmission')
+    em.inputs['Color'].default_value = (rgb_lin[0], rgb_lin[1], rgb_lin[2], 1.0)
+    em.inputs['Strength'].default_value = 1.0
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    mix = nt.nodes.new('ShaderNodeMixShader')
+    info = nt.nodes.new('ShaderNodeObjectInfo')
+    nt.links.new(info.outputs['Alpha'], mix.inputs['Fac'])
+    nt.links.new(tr.outputs['BSDF'], mix.inputs[1])
+    nt.links.new(em.outputs['Emission'], mix.inputs[2])
+    nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
+    for attr, val in (("surface_render_method", 'BLENDED'), ("blend_method", 'BLEND'), ("use_backface_culling", False)):
+        try:
+            setattr(mat, attr, val)
+        except Exception:
+            pass
+    me.materials.append(mat)
+    obj = bpy.data.objects.new(name, me)
+    collection.objects.link(obj)
+    obj.parent = cam
+    obj.location = (0.0, 0.0, -dist)
+    obj.visible_shadow = False
+    for a in ("visible_glossy", "visible_transmission", "visible_volume_scatter"):
+        if hasattr(obj, a):
+            setattr(obj, a, False)
+    for f, a in alpha_keys:
+        obj.color = (1.0, 1.0, 1.0, float(a))
+        obj.keyframe_insert("color", index=3, frame=timing.T(f))
+    from .compat import _fcurves_of
+    for fc in _fcurves_of(obj):
+        for kp in fc.keyframe_points:
+            kp.interpolation = 'LINEAR'
+    return obj
+
+
+def hide_snow_in_boxes(snow_objs, box_objs, half_xy=(0.19, 0.15), z_range=(-0.02, 0.26)):
+    """A closed gondola cabin keeps the snow out: every flake whose centre is inside the cabin's box (walls, glass and roof included;
+    the box follows the animated cabin object, its origin = floor centre, the cabin faces +Y and never turns noticeably) is scaled to
+    zero.  snow_objs: the objects returned by create_falling_snow_system.  box_objs: the cabin root objects."""
+    for so in snow_objs:
+        mod = next((m for m in so.modifiers if m.type == 'NODES' and m.node_group), None)
+        if mod is None:
+            continue
+        tree = mod.node_group
+        nd, ln = tree.nodes, tree.links
+        iop = next(n for n in nd if n.bl_idname == 'GeometryNodeInstanceOnPoints')
+        src = iop.inputs['Scale'].links[0].from_socket
+        pos = nd.new('GeometryNodeInputPosition').outputs['Position']
+
+        def math_(op, a, b=None):
+            m = nd.new('ShaderNodeMath')
+            m.operation = op
+            for i, v in enumerate((a, b)):
+                if v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    m.inputs[i].default_value = float(v)
+                else:
+                    ln.new(v, m.inputs[i])
+            return m.outputs[0]
+        keep = None
+        for bo in box_objs:
+            info = nd.new('GeometryNodeObjectInfo')
+            info.transform_space = 'ORIGINAL'
+            info.inputs['Object'].default_value = bo
+            d = nd.new('ShaderNodeVectorMath')
+            d.operation = 'SUBTRACT'
+            ln.new(pos, d.inputs[0])
+            ln.new(info.outputs['Location'], d.inputs[1])
+            sep = nd.new('ShaderNodeSeparateXYZ')
+            ln.new(d.outputs['Vector'], sep.inputs['Vector'])
+            ins = math_('LESS_THAN', math_('ABSOLUTE', sep.outputs['X']), half_xy[0])
+            ins = math_('MULTIPLY', ins, math_('LESS_THAN', math_('ABSOLUTE', sep.outputs['Y']), half_xy[1]))
+            ins = math_('MULTIPLY', ins, math_('GREATER_THAN', sep.outputs['Z'], z_range[0]))
+            ins = math_('MULTIPLY', ins, math_('LESS_THAN', sep.outputs['Z'], z_range[1]))
+            out = math_('SUBTRACT', 1.0, ins)
+            keep = out if keep is None else math_('MULTIPLY', keep, out)
+        if keep is None:
+            continue
+        sc = nd.new('ShaderNodeVectorMath')
+        sc.operation = 'SCALE'
+        ln.new(src, sc.inputs[0])
+        ln.new(keep, sc.inputs['Scale'])
+        ln.new(sc.outputs['Vector'], iop.inputs['Scale'])
+
+
 # ------------------------------------------------------------------------------
 def create_steam_volume_box(
     collection,

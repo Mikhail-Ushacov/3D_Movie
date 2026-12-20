@@ -1,6 +1,6 @@
 # Звуковая библиотека зимнего фильма
 
-Подборка из **559** звуков для шести сцен фильма и титров. Общий объём — около **1624.4 MB**. Музыка, эмбиент и эффекты разложены по отдельным папкам, чтобы каждый звук можно было быстро найти и поставить в нужную сцену.
+Подборка из **594** звуков для шести сцен фильма (в самом фильме титров нет; папка `music/07_credits` — просто запас спокойных финальных треков). Общий объём — около **1668.7 MB**. Музыка, эмбиент и эффекты разложены по отдельным папкам, чтобы каждый звук можно было быстро найти и поставить в нужную сцену.
 
 ## Структура
 
@@ -17,10 +17,18 @@ sounds/
     05_doors/ 06_water_onsen/ 07_camera/ 08_lift_gondola/
     09_sled_ski/ 10_cafe_kitchen/ 11_crowd_people/ 12_fireworks/
     13_bells_chimes/ 14_transitions/ 15_impacts_foley/
-    16_birds_animals/ 17_asia_percussion/
+    16_birds_animals/ 17_asia_percussion/ 18_missing_for_film/ 19_audit_missing/
+  songs/                 отдельные песни (вне каталога и вне git); Free/ — свободные замены
+  custom/                ваши файлы-оверрайды (см. custom/README.txt)
+  generated/             кэш синтезированного микса
   manifest.json          полный каталог: файл, источник, лицензия, длина
   index.csv              тот же каталог таблицей для Excel
   README.md              этот файл
+  GUIDE.md               что куда ставить по сценам
+  MISSING.md             чего не хватает и чем закрыто
+  MUSIC_LICENSES.md      проверка прав на музыку, план замены для публикации
+  VERIFY.md              автоотчёт целостности (tools/verify_sound_library.py)
+  AUDIO_AUDIT_2026-12-19.md  полный список звуков фильма, пропуски и рекомендации
 ```
 
 В корне `sounds/` также лежат старые синтезированные файлы (`music_winter_theme.wav`, `sfx_*.wav`) и готовая сборка `generated/winter_film_mix.wav` — они не входят в новый каталог и относятся к первоначальному саундтреку фильма.
@@ -59,6 +67,7 @@ sounds/
 | `sfx/16_birds_animals` | Птицы, голуби, кошки, лес | 39 |
 | `sfx/17_asia_percussion` | Тайко, гонги, азиатская перкуссия | 14 |
 | `sfx/18_missing_for_film` | Недостающие звуки под конкретные кадры фильма (см. MISSING.md) | 30 |
+| `sfx/19_audit_missing` | Записи из аудита 2026-12-19, раздел 4.3: лыжи/сноуборд по снегу, крепления и палки, настоящие сани, капибара и морские свинки, фурин и цукубаи, снегоход и снегоуборочная машина, гондола/кресло и тормоз, «ооо» толпы, снег с веток, ледяная крупа по стеклу, флаги (см. MISSING.md) | 35 |
 
 ## Музыка по сценам
 
@@ -150,7 +159,10 @@ sounds/
 ## Источники и лицензии
 
 - **Mixkit** — бесплатные музыка и SFX по [Mixkit Free License](https://mixkit.co/license/). Разрешено использовать в проектах, включая коммерческие; повторная продажа или распространение звуков как отдельной библиотеки запрещены. Атрибуция не требуется.
-- **Generated** — короткие лупы и акценты, синтезированные специально для этого фильма скриптом `tools/generate_library_sfx.py`. Лицензия CC0 (public domain); помечены суффиксом `__generated`.
+- **Generated** — короткие лупы и акценты, синтезированные специально для этого фильма скриптом `tools/generate_library_sfx.py`. Лицензия CC0 (public domain); помечены суффиксом `__generated`. Финальный микс (`cue_sheet.py`) их **не использует**.
+- **Freesound (только папка `sfx/19_audit_missing`)** — реальные записи с фильтром **CC0** (public domain, титры не нужны), скачаны как HQ-превью MP3 (~192 кбит/с) со страниц звуков; два файла там же — Mixkit WAV (`__mixkit-2014`, `__mixkit-1248`). Список и загрузчик: `AUDIT_MISSING_2026` в `tools/build_sound_library.py`, `tools/download_audit_missing.py`.
+- **`songs/` — вне каталога, лицензий в `manifest.json` нет.** Четыре трека оттуда звучат в сценах 5 и 6, и для публикации без титров они **не подходят** (Journey To The Stars — CC BY, остальные без подтверждённых прав). Свободные замены лежат в `songs/Free/`. Подробности и план замены — `MUSIC_LICENSES.md`, раздел 6.
+- Для новых звуков годятся только Mixkit и CC0. CC BY нельзя: она требует титров.
 
 Точные ссылки на каждый исходник — в `manifest.json` (поля `page`, `url`, `source`, `license`).
 
@@ -174,7 +186,7 @@ C:\Users\Owner\AppData\Local\Programs\Python\Python313\python.exe tools\build_so
 Весь звук — только реальные записи из этой библиотеки (music, songs, ambience, sfx), без синтеза и без `*generated*`.
 Партитура по кадрам сцен — `core/cue_sheet.py`, движок — `tools/mix_soundtrack.py` (+ `tools/mixlib.py`).
 
-1. `blender -b film.blend --python tools/probe_motion_cues.py` — снимает тайминги (прыжки, повороты, события) в `render/audio/motion_cues.json`.
+1. `blender -b film.blend --python tools/probe_motion_cues.py` — снимает тайминги (прыжки, повороты, события) в `render/audio/motion_cues.json`. Повторять после каждой перестройки сцен (на 2026-12-19 файл старше сцен 4 и 5, см. `AUDIO_AUDIT_2026-12-19.md`, раздел 3.1).
 2. `py -3 tools/mix_soundtrack.py` — микс, WAV по клипам и стемы в `render/audio/final/`, новые MKV в `render/_mkv_new/`.
 3. Закрыть FilmCraft и выполнить `py -3 tools/mix_soundtrack.py --swap` — новые MKV встают на место `render/*.mkv` (оригиналы — в `render/_mkv_orig_audio/`).
 4. `py -3 tools/review_audio.py` — графики уровней по сценам в `render/audio/final/review/`.

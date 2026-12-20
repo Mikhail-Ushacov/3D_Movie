@@ -15,13 +15,14 @@ from mathutils import Vector, Matrix, Euler
 
 from core.compat import (
     make_collection, build_sky_world, configure_scene_base, finalize_mesh,
-    kf_obj, kf_bone, kf_constraint, set_key_interp, flush_interp,
+    kf_obj, kf_bone, kf_constraint, set_key_interp, flush_interp, unwrap_yaw,
 )
 from core.materials import get_snow_material, get_wood_material, get_matte_material, get_emissive_material
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
-from core.camera import add_shot
+from core.camera import add_shot, _hermite_eval
+from core.continuity import (CAB_CLOSE_CAM, CAB_CLOSE_TGT, CAB_CLOSE_LENS, CAB_CLOSE_FSTOP, CAB_VEIL_RGB, CAB_WIDE_CAM, CAB_CRUISE, CAB_CLIMB_H)
 from core.choreo import Actor
-from core.fx import create_falling_snow_system, create_steam_volume_box, create_snow_spray
+from core.fx import create_falling_snow_system, create_steam_volume_box, create_snow_spray, hide_snow_in_boxes, add_camera_veil
 from core.trails import build_snow_track
 from core.terrain import GroundSampler, heightfield, fbm, snow_drift
 from core import timing
@@ -36,6 +37,8 @@ from assets.props_winter import (
 )
 from assets.people import random_person
 from assets.riders import animate_rider, RiderPath, make_speed_fn, sample_path, _at
+from assets.lift import CableLoop
+from assets.lift_parts import build_lift_wheel, spin_wheel, build_heavy_tower, build_drift
 
 SCENE = "04_Sledding"
 TOP_Z = 6.0
@@ -57,15 +60,20 @@ PADS = [(-2.1, 0.5, 1.1, 0.9), (-1.0, 3.5, 0.6, 0.6), (1.8, 1.8, 0.7, 0.6), (-3.
         (2.45, -41.3, 1.45, 1.25), (0.6, -41.9, 0.9, 0.7)]           # flat pads under the gondola deck and the sled rack
 
 
+_PZ_TABLE = []
+
+
 def _profile_z(y):
-    ys = np.array([p[0] for p in PROFILE][::-1], dtype=float)
-    zs = np.array([p[1] for p in PROFILE][::-1], dtype=float)
-    yy = np.linspace(-62, 14, 3000)
-    zz = np.interp(yy, ys, zs)
-    k = 90
-    ker = np.ones(k) / k
-    zz = np.convolve(np.pad(zz, (k // 2, k // 2), mode='edge'), ker, mode='valid')[:len(yy)]
-    return np.interp(y, yy, zz)
+    if not _PZ_TABLE:
+        ys = np.array([p[0] for p in PROFILE][::-1], dtype=float)
+        zs = np.array([p[1] for p in PROFILE][::-1], dtype=float)
+        yy = np.linspace(-62, 14, 3000)
+        zz = np.interp(yy, ys, zs)
+        k = 90
+        ker = np.ones(k) / k
+        zz = np.convolve(np.pad(zz, (k // 2, k // 2), mode='edge'), ker, mode='valid')[:len(yy)]
+        _PZ_TABLE.extend((yy, zz))
+    return np.interp(y, _PZ_TABLE[0], _PZ_TABLE[1])
 
 
 def _hill_slope(y):
@@ -83,6 +91,110 @@ def _kicker_y():
 
 STATION_X = 2.35
 GONDOLA_X = 5.5
+STAT_Y = -41.3                  # the hero cabin stands here (on the up line, inside the terminal)
+DOWN_DX = 0.60                  # the down line runs this far east of the up line (as in scene 5)
+CAB_DROP = 0.43                 # cable -> cabin floor
+BOT_Y = STAT_Y - 0.9            # the up line starts here (the bull wheel of the bottom terminal sits just south of it)
+TOP_Y = 10.4                    # ... and ends here, near the edge of the plateau: the top station is out of frame
+# plan of the up line: straight north through the station, a bend east round the end of the run, then straight north up the whole slope
+LINE_RAW = [(STATION_X, BOT_Y), (STATION_X, -38.6), (GONDOLA_X, -32.4), (GONDOLA_X, TOP_Y)]
+LINE_CUTS = (1.4, 1.8)          # corner rounding (distance from the corner at which the curve starts)
+
+
+def _rounded_line(pts, cuts, step=0.05):
+    out = [np.array(pts[0], dtype=float)]
+    for i in range(1, len(pts) - 1):
+        p0, p1, p2 = (np.array(q, dtype=float) for q in (pts[i - 1], pts[i], pts[i + 1]))
+        u0, u1 = p0 - p1, p2 - p1
+        l0, l1 = np.linalg.norm(u0), np.linalg.norm(u1)
+        u0, u1 = u0 / l0, u1 / l1
+        c = min(cuts[i - 1], 0.45 * l0, 0.45 * l1)
+        a, b = p1 + u0 * c, p1 + u1 * c
+        for k in range(13):
+            t = k / 12.0
+            out.append((1 - t) ** 2 * a + 2 * t * (1 - t) * p1 + t * t * b)
+    out.append(np.array(pts[-1], dtype=float))
+    arr = np.array(out)
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(arr, axis=0).T))])
+    aa = np.arange(0.0, cum[-1], step)
+    aa = np.append(aa, cum[-1])
+    return np.interp(aa, cum, arr[:, 0]), np.interp(aa, cum, arr[:, 1]), aa
+
+
+LINE_X, LINE_Y, LINE_A = _rounded_line(LINE_RAW, LINE_CUTS)
+PLAN_L = float(LINE_A[-1])
+
+
+def _quint(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * t * (t * (6 * t - 15) + 10)
+
+
+def line_clr(a):
+    """nominal cable height above the snow at plan distance a from the bottom wheel: 0.44 at the station, ~1.5 half way, ~3 at the top - the cable climbs
+    much more steeply than the slope (a short ease-in at the station).  setup_line_heights() lifts it where the hills would reach the cabins."""
+    c0 = CAB_DROP + 0.012
+    k = (3.0 - c0) / (PLAN_L - 0.9 - 1.5)
+    d = max(0.0, a - 0.9)
+    if d < 3.0:
+        t = d / 3.0
+        return c0 + k * 3.0 * (t ** 3 - t ** 4 / 2.0)
+    return c0 + k * (1.5 + d - 3.0)
+
+
+LINE_Z = np.array([float(_profile_z(y)) + line_clr(a) for a, y in zip(LINE_A, LINE_Y)])
+
+
+def _pchip(x, y, xi):
+    """monotone cubic Hermite interpolation (no overshoot between the knots)"""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    h, d = np.diff(x), np.diff(y) / np.diff(x)
+    m = np.zeros(len(x))
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, len(x) - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    k = np.clip(np.searchsorted(x, xi) - 1, 0, len(x) - 2)
+    t = (xi - x[k]) / h[k]
+    return ((2 * t ** 3 - 3 * t ** 2 + 1) * y[k] + (t ** 3 - 2 * t ** 2 + t) * h[k] * m[k]
+            + (-2 * t ** 3 + 3 * t ** 2) * y[k + 1] + (t ** 3 - t ** 2) * h[k] * m[k + 1])
+
+
+def setup_line_heights(ground):
+    """Cable height along the line.  The real terrain beside the run is hilly (the bowl round the plateau rises to the summit east of the shop), so the
+    cable is a smooth curve through the tops of the towers, each tower as high as the snow under its neighbourhood demands, and the clearance grows along
+    the line (cabin floor above the snow: 0.3 at the station end -> ~1.7 half way -> ~3 at the summit): the line climbs much more steeply than the slope.
+    Must be called once the terrain exists, before anything uses lift_cable()."""
+    global LINE_Z
+    st = 0.25
+    aa = np.arange(0.0, PLAN_L + 1e-6, st)
+    xs, ys = np.interp(aa, LINE_A, LINE_X), np.interp(aa, LINE_A, LINE_Y)
+    zt = np.array([float(_profile_z(y)) + line_clr(a) for a, y in zip(aa, ys)])
+    env = np.array([max(ground.z(x + dx, y + dy, default=0.0) for dx in (-0.25, 0.0, 0.3, 0.6, 0.8) for dy in (-0.25, 0.0, 0.25))
+                    for x, y in zip(xs, ys)])
+    fl = 0.30 + 2.7 * np.clip((aa - 2.6) / (PLAN_L - 2.6), 0.0, 1.0)
+    raw = np.where(aa < 2.6, -9.0, env + CAB_DROP + fl + 0.05)
+    ka = np.array([0.0, 1.6, 2.6, 4.0] + list(TOWER_A_BUILD))
+    # knot height = the highest snow demand until the next knot (and never lower than the knot before): the curve through the knots climbs
+    # monotonically, so between two knots it stays above the lower one -> it clears the snow everywhere
+    kz = [zt[0], float(np.interp(1.6, aa, zt))]
+    for k in range(2, len(ka)):
+        hi = ka[k + 1] if k + 1 < len(ka) else PLAN_L + 1.0
+        kz.append(max(kz[-1], float(raw[(aa >= ka[k] - 0.3) & (aa <= hi)].max())))
+    kz = np.array(kz)
+    z = _pchip(ka, kz, aa)
+    assert (z[aa >= 2.6] >= raw[aa >= 2.6] - 1e-6).all(), "cable below the snow"
+    LINE_Z = np.interp(LINE_A, aa, z)
+    print(f"[S04] gondola line: cable z {LINE_Z[0]:.2f} .. {LINE_Z[-1]:.2f}; tower tops {np.round(kz[2:], 1).tolist()}; floor-to-snow min {float((z - CAB_DROP - env)[aa > 2.6].min()):.2f}")
+
+
+def lift_cable(s):
+    """up-line cable point at fraction s (0 = bottom wheel, 1 = top wheel) of the plan length"""
+    a = max(0.0, min(1.0, s)) * PLAN_L
+    x = float(np.interp(a, LINE_A, LINE_X))
+    y = float(np.interp(a, LINE_A, LINE_Y))
+    return Vector((x, y, float(np.interp(a, LINE_A, LINE_Z))))
 
 
 def terrain_factory(nx, ny):
@@ -383,6 +495,88 @@ def _frame_of_s(s_fn, s, f_lo, f_hi):
     return int(round((lo + hi) / 2))
 
 
+TOWER_A_BUILD = list(np.arange(6.5, PLAN_L - 2.0, 5.5)) + [PLAN_L]
+
+
+def build_gondola_line(col, ground, loop):
+    """Cables (up line, down line, the two wheel arcs), heavy towers with snow drifts round their feet, the roofed bottom terminal and the two driven
+    wheels on their posts (the bottom one in the station, the top one out of frame).  Returns (bottom wheel, top wheel)."""
+    zat = lambda x, y: ground.z(x, y, default=0.0)
+    bm = bmesh.new()
+
+    def ring_at(p):
+        return [bm.verts.new(p + Vector((dx, 0.0, dz))) for dx, dz in ((-0.0035, 0), (0, 0.0035), (0.0035, 0), (0, -0.0035))]
+
+    def sweep(points):
+        prev = None
+        for p in points:
+            r = ring_at(p)
+            if prev is not None:
+                for j in range(4):
+                    jn = (j + 1) % 4
+                    bm.faces.new([prev[j], prev[jn], r[jn], r[j]])
+            prev = r
+    NS = 900
+    up = [lift_cable(k / float(NS)) for k in range(NS + 1)]
+    sweep(up)
+    sweep([p + Vector((loop.dx, 0, 0)) for p in up])
+    top, bot = lift_cable(1.0), lift_cable(0.0)
+    sweep([Vector((top.x + loop.R * (1 - math.cos(a)), top.y + loop.R * math.sin(a), top.z)) for a in np.linspace(0, math.pi, 14)])
+    sweep([Vector((bot.x + loop.dx - loop.R * (1 - math.cos(a)), bot.y - loop.R * math.sin(a), bot.z)) for a in np.linspace(0, math.pi, 14)])
+    cab_, _ = finalize_mesh(bm, "S04_Gondola_Cables", "S04_Gondola_Cables", col, smooth=True)
+    bm.free()
+    cab_.data.materials.append(get_matte_material("Mat_Cable", (0.07, 0.07, 0.08), rough=0.4, metallic=0.8))
+    worst = 9.0
+    for k in range(0, 401):
+        s = k / 400.0
+        if s * PLAN_L < 2.6:                                 # inside the terminal the floor is the deck
+            continue
+        for dx in (-0.2, 0.0, 0.2, loop.dx - 0.2, loop.dx, loop.dx + 0.2):
+            p = lift_cable(s) + Vector((dx, 0, 0))
+            worst = min(worst, p.z - CAB_DROP - zat(p.x, p.y))
+    print(f"[S04] gondola: plan length {PLAN_L:.1f}, loop {loop.TOT:.1f}, min cabin-floor-to-snow clearance = {worst:.3f}")
+    assert worst >= 0.15, f"gondola would hit the slope ({worst:.3f})"
+    # heavy towers (+ one at the very top), a drift round the foot of every mast
+    half = 0.85
+    for k, a in enumerate(TOWER_A_BUILD):
+        p = lift_cable(a / PLAN_L)
+        p0, p2 = lift_cable(max(0.0, a / PLAN_L - 0.003)), lift_cable(min(1.0, a / PLAN_L + 0.003))
+        hx, hy = p2.x - p0.x, p2.y - p0.y
+        yaw = math.atan2(-hx, hy)
+        ctr = Vector((p.x + loop.dx / 2.0, p.y, 0.0))
+        ox, oy = math.cos(yaw), math.sin(yaw)
+        zb = []
+        for sgn in (-1.0, 1.0):
+            mx, my = ctr.x + sgn * half * ox, ctr.y + sgn * half * oy
+            g = min(zat(mx + dx, my + dy) for dx in (-0.25, 0.0, 0.25) for dy in (-0.25, 0.0, 0.25))
+            zb.append(g - 0.10)
+            build_drift(col, f"S04_Drift_{k}_{'L' if sgn < 0 else 'R'}", ground, mx, my, r=0.85 + 0.16 * min(p.z - g, 3.2), h=0.50 + 0.07 * min(p.z - g, 3.2), seed=10 * k + (1 if sgn < 0 else 2))
+        sh = loop.dx / 2.0 * math.cos(yaw)
+        build_heavy_tower(col, f"S04_Gondola_Tower_{k}", ctr.x, ctr.y, yaw, zb[0], zb[1], p.z + 0.02, half=half, sheaves=(-sh, sh))
+    # the bottom terminal: roof, back and east wall, open on the west side (the heroes walk in to the cabin door there) and towards the mountain
+    R = loop.R
+    x0, x1 = bot.x - 0.70, bot.x + loop.dx + 0.43
+    y_s, y_n = bot.y - R - 0.28, bot.y + 1.9
+    zf = zat(bot.x + loop.dx / 2, bot.y)
+    zr = bot.z + 0.52
+    hh, zc = zr - zf + 0.4, (zr + zf - 0.4) / 2                 # posts: from below the snow up to the roof
+    hw, zw = 0.70, zf + 0.15                                      # walls: only up to ~0.5 above the snow, the band under the roof stays open
+    bm = bmesh.new()
+    _box_to_bm(bm, (x1, (y_s + y_n) / 2, zw), (0.07, y_n - y_s, hw), 0)                       # east wall
+    _box_to_bm(bm, ((x0 + x1) / 2, y_s, zw), (x1 - x0 + 0.07, 0.07, hw), 0)                   # back wall
+    for xx in (x0, x1):
+        for yy in (y_s + 0.035, y_n - 0.035):
+            _box_to_bm(bm, (xx, yy, zc), (0.07, 0.07, hh), 0)                                  # corner posts
+    _box_to_bm(bm, ((x0 + x1) / 2, (y_s + y_n) / 2, zr + 0.03), (x1 - x0 + 0.34, y_n - y_s + 0.30, 0.06), 1)        # roof slab
+    t_wall, _ = finalize_mesh(bm, "S04_Gondola_Terminal", "S04_Gondola_Terminal", col, smooth=False)
+    bm.free()
+    t_wall.data.materials.append(get_matte_material("Mat_Terminal_Wall", (0.30, 0.30, 0.34), rough=0.6))
+    t_wall.data.materials.append(get_snow_material())
+    w_bot, _ = build_lift_wheel(col, "S04_Gondola_BullWheel_Bottom", bot.x + R, bot.y, bot.z, R, 0.0, post_r=0.040, plate_r=0.10)
+    w_top, _ = build_lift_wheel(col, "S04_Gondola_BullWheel_Top", top.x + R, top.y, top.z, R, zat(top.x + R, top.y), post_r=0.07, plate_r=0.13, plate_h=0.05)
+    return w_bot, w_top
+
+
 def build_scene_04(hero_lib):
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
@@ -412,7 +606,7 @@ def build_scene_04(hero_lib):
     sun_obj = bpy.data.objects.new("S04_Slope_Sun", sun_data)
     sun_obj.rotation_euler = (math.radians(46.0), math.radians(-24.0), math.radians(32.0))
     col_cams.objects.link(sun_obj)
-    create_falling_snow_system(col_fx, "S04_Snow", seed=44, fall_speed=0.24, wind=(0.0, 0.16, 0.0))
+    snow_objs = create_falling_snow_system(col_fx, "S04_Snow", seed=44, fall_speed=0.24, wind=(0.0, 0.16, 0.0))
     create_steam_volume_box(col_fx, "S04_Clouds", (0.0, 0.0, TOP_Z + 3.6), (18.0, 18.0, 1.6), density=9.0, rise_speed=0.02)
     create_steam_volume_box(col_fx, "S04_Shop_Smoke", (-2.1, 0.8, zat(-2.1, 0.8) + 0.75), (0.16, 0.16, 0.30), density=2.2, rise_speed=0.05)
     # ------------------------------------------------------------------ the hero sled + its run
@@ -742,22 +936,35 @@ def build_scene_04(hero_lib):
         return W.to_translation(), W.to_euler('XYZ')
     wc, ec = world_of(F_PUSH0, cap_b)
     wp, ep = world_of(PIG_JUMP1, tuple(sled_world(PIG_JUMP1, PIG_L)))
-    STAT = Vector((STATION_X, -41.3, 0.0))
+    STAT = Vector((STATION_X, STAT_Y, 0.0))
     STAT.z = zs(STAT.x, STAT.y) + 0.012
     # gondola deck: a solid plank platform sunk into the flat pad; the heroes walk on it (ground sampler includes it)
     bm = bmesh.new()
-    _box_to_bm(bm, (0.0, 0.0, -0.010), (1.5, 1.7, 0.036), 0)
+    _box_to_bm(bm, (0.0, 0.0, -0.010), (1.9, 2.4, 0.036), 0)
     deck = _finish(col_env, bm, "S04_Gondola_Deck", [get_wood_material("Mat_Resort_Wood", (0.38, 0.24, 0.14), (0.54, 0.36, 0.22))],
-                   loc=(STAT.x + 0.1, STAT.y, STAT.z - 0.012))
+                   loc=(STAT.x + 0.15, STAT.y - 0.2, STAT.z - 0.012))
     gz2 = GroundSampler([slope, deck])
     zs = lambda x, y: gz2.z(x, y, default=0.0)
     P.g = C.g = gz2
     trees = [o for o in bpy.data.objects if o.name.startswith("S4Pine_") and "Master" not in o.name and o.users_scene and o.users_scene[0] is scene]
-    L0y_ = STAT.y + 3.3
-    corridor = [(STAT.x + (GONDOLA_X - STAT.x) * t_, STAT.y + (L0y_ - STAT.y) * t_) for t_ in [k / 20.0 for k in range(21)]]
-    corridor += [(GONDOLA_X, L0y_ + 0.35 * k) for k in range(0, 60)]
-    cleared = clear_props_near(trees, corridor, 2.0)
-    print(f"[S04] trees cleared from the cabin corridor: {cleared}")
+    setup_line_heights(ground)
+    cx_, cy_ = LINE_X[::5] + DOWN_DX / 2.0, LINE_Y[::5]
+    cfl_ = LINE_Z[::5] - CAB_DROP
+    ca_ = LINE_A[::5]
+    TOWER_A = TOWER_A_BUILD
+    tw_pts = [(float(np.interp(a_, LINE_A, LINE_X)) + DOWN_DX / 2.0, float(np.interp(a_, LINE_A, LINE_Y))) for a_ in TOWER_A]
+    cleared = 0
+    for o_ in trees:
+        loc_ = o_.matrix_world.translation
+        d2_ = (cx_ - loc_.x) ** 2 + (cy_ - loc_.y) ** 2
+        i_ = int(d2_.argmin())
+        near_tw = any(math.hypot(loc_.x - tx, loc_.y - ty) < 1.7 for tx, ty in tw_pts)
+        near_st = ca_[i_] < 3.5 and d2_[i_] < 2.6 ** 2
+        under = d2_[i_] < 1.15 ** 2 and cfl_[i_] < loc_.z + 1.3 * o_.scale.x + 0.25
+        if near_tw or near_st or under:
+            o_.scale = (0.0001,) * 3
+            cleared += 1
+    print(f"[S04] trees cleared (under the cabins / at the towers / at the station): {cleared}")
     def dismount(rig, f_d, w, e, to, f_land, arc=0.05):
         kf_constraint(rig, "RideSled", f_d - 1, 1.0)
         kf_constraint(rig, "RideSled", f_d, 0.0)
@@ -863,37 +1070,85 @@ def build_scene_04(hero_lib):
     build_chalet(col_env, "S04_Gondola_Station", (CH_X, STAT.y, ch_hi - 0.02), rot_z=-math.pi / 2,
                  w=1.1, d=0.7, h=0.36, scale=CH_SC, sign=["GONDOLA"], mat_wall=(0.30, 0.30, 0.34),
                  fdn=(ch_hi - ch_lo + 0.08) / CH_SC, base_mat=2, drop=(ch_hi - ch_lo + 0.08) / CH_SC)
-    cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10), doorway=True)
-    cab_t = {}
-    V = 0.9 / 24.0
+    # ------------------------------------------------------------------ the gondola: an endless cable loop with a train of cabins; the hero cabin
+    # is one of them (red): it brakes round the bull wheel, stands in the station while the heroes board and then rejoins the traffic.
+    cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10), tight=True, doorway=True)      # the very same cabin as in scene 5 (match close-up)
+    V = CAB_CRUISE                                  # = the cabin speed of scene 5 (0.9 BU/s), measured along the 3-D cable like there
     T_DEP = E0 + 410
-    L0y = STAT.y + 3.3
-    d0 = math.hypot(GONDOLA_X - STAT.x, L0y - STAT.y)
-    def foot_top(x, y):
-        return max(zs(x + dx_, y + dy_) for dx_ in (-0.17, 0.0, 0.17) for dy_ in (-0.13, 0.0, 0.13))
-    def route_xy(s_):
-        if s_ <= d0:
-            t_ = s_ / d0
-            return STAT.x + (GONDOLA_X - STAT.x) * t_, STAT.y + (L0y - STAT.y) * t_
-        return GONDOLA_X, L0y + (s_ - d0)
-    def cab_xyz(f):
-        if f <= T_DEP:
-            return Vector(STAT)
-        u = min(1.0, (f - T_DEP) / 50.0)
-        dist = V * (0.5 * 50.0 * (u * u * (3 - 2 * u) if False else u * u)) if f - T_DEP < 50 else V * (25.0 + (f - T_DEP - 50))
-        x, y = route_xy(dist)
-        w_ = sm_(min(1.0, dist / 1.2))
-        z = STAT.z + w_ * max(0.05 * dist, foot_top(x, y) + 0.03 - STAT.z)
-        return Vector((x, y, z))
-    for f in range(first, last + 1, 6 if True else 1):
-        if f > T_DEP - 6 or f in (first,):
-            q = cab_xyz(f)
-            kf_obj(cab, f, loc=tuple(q), rot=(0.0, 0.0, 0.0))
-    kf_obj(cab, first, loc=tuple(STAT), rot=(0.0, 0.0, 0.0))
-    kf_obj(cab, T_DEP, loc=tuple(STAT), rot=(0.0, 0.0, 0.0))
-    for f in range(T_DEP + 2, last + 1, 2):
-        q = cab_xyz(f)
-        kf_obj(cab, f, loc=tuple(q), rot=(0.0, 0.0, 0.0))
+    T_DEC0, T_STOP = E0 + 130, E0 + 250             # the hero cabin brakes from T_DEC0 and stands from T_STOP to T_DEP (the doors open at E0 + 262)
+    LOOP = CableLoop(lift_cable, DOWN_DX, n_samples=900)
+    N_CAB = 14
+    GAP_BEHIND = 14.0                               # the cabin behind the hero cabin keeps this distance: the hero cabin loses ~9 BU while it stands
+    S_CAB = (LOOP.TOT - GAP_BEHIND) / (N_CAB - 1.0)
+
+    def v_hero(f):
+        if f < T_DEC0:
+            return V
+        if f < T_STOP:
+            return V * 0.5 * (1.0 + math.cos(math.pi * (f - T_DEC0) / float(T_STOP - T_DEC0)))
+        if f < T_DEP:
+            return 0.0
+        if f < T_DEP + 50:
+            return V * (f - T_DEP) / 50.0
+        return V
+    Dh = [0.0] * (last + 4)
+    for f_ in range(1, last + 4):
+        Dh[f_] = Dh[f_ - 1] + v_hero(f_)
+    i_ = ((STAT.y - BOT_Y) / PLAN_L) * LOOP.n
+    d_stat = LOOP.cum[int(i_)] + (LOOP.cum[int(i_) + 1] - LOOP.cum[int(i_)]) * (i_ - int(i_))     # distance (3-D, along the loop) of the station
+    hero_d = lambda f: d_stat + Dh[max(0, min(len(Dh) - 1, int(round(f))))] - Dh[T_STOP]
+    d_free0 = hero_d(T_DEC0)
+    free_d = lambda f: d_free0 + V * (f - T_DEC0)           # the traffic (never brakes); the hero cabin is level with it until T_DEC0
+
+    def cab_yaw(dd):
+        a_, b_ = LOOP.pose(dd - 0.03)[0], LOOP.pose(dd + 0.03)[0]
+        return math.atan2(-(b_.x - a_.x), b_.y - a_.y)         # the cabin faces the direction of travel
+    hero_state = {}
+
+    def cab_state(f):
+        """hero cabin: (floor-centre position, yaw)"""
+        f = int(round(f))
+        if f not in hero_state:
+            if T_STOP <= f <= T_DEP:
+                hero_state[f] = (Vector(STAT), 0.0)
+            else:
+                dd = hero_d(f)
+                p_ = LOOP.pose(dd)[0]
+                hero_state[f] = (Vector((p_.x, p_.y, p_.z - CAB_DROP)), cab_yaw(dd))
+        return hero_state[f]
+    cab_xyz = lambda f: cab_state(f)[0]
+    set_key_interp('LINEAR')
+    prev_ = None
+    for f in sorted(set(list(range(first, last + 1, 2)) + [last])):
+        q, yw = cab_state(f)
+        yw = unwrap_yaw(prev_, yw)
+        prev_ = yw
+        kf_obj(cab, f, loc=tuple(q), rot=(0.0, 0.0, yw))
+    cabs = [cab]
+    rng_c = random.Random(4041)
+    cab_cols = [(0.80, 0.10, 0.10), (0.1, 0.35, 0.8), (0.1, 0.55, 0.3), (0.9, 0.65, 0.1)]
+    for j in range(1, N_CAB):
+        c_ = build_gondola_cabin(col_life, f"S04_Cab{j}", cab_cols[j % 4], tight=True, doorway=True)
+        cabs.append(c_)
+        prev_ = None
+        for f in sorted(set(list(range(first, last + 1, 3)) + [last])):
+            p_ = LOOP.pose(free_d(f) + j * S_CAB)[0]
+            yw = unwrap_yaw(prev_, cab_yaw(free_d(f) + j * S_CAB))
+            prev_ = yw
+            kf_obj(c_, f, loc=(p_.x, p_.y, p_.z - CAB_DROP),
+                   rot=(0.03 * math.sin(f * 0.07 + j), 0.045 * math.sin(f * 0.043 + 1.7 * j) + 0.012, yw))
+        for k_, lx_ in enumerate((-0.07, 0.07)):
+            if rng_c.random() < 0.35:
+                continue
+            pr_ = random_person(col_life, f"S04_Pax{j}_{k_}", rng_c, pose="sit", scale=0.8)
+            pr_["root"].parent = c_
+            pr_["root"].location = (lx_, -0.065, 0.05)
+            pr_["root"].rotation_euler = (0, 0, math.pi)
+    set_key_interp('BEZIER')
+    hide_snow_in_boxes(snow_objs, cabs)                 # closed cabins: no snow flies in through the glass / roof
+    w_bot, w_top = build_gondola_line(col_env, ground, LOOP)
+    for w_ in (w_bot, w_top):                           # the wheels turn with the cable (the traffic never stops, only the hero cabin does)
+        spin_wheel(w_, sorted(set(list(range(first, last + 1, 4)) + [last])), lambda f_: V * f_, LOOP.R)
     D_OPEN0, D_CLOSE0 = E0 + 262, E0 + 372
     animate_gondola_doors(cab, [(first, 0.0), (D_OPEN0, 0.0), (D_OPEN0 + 24, 1.0), (D_CLOSE0, 1.0), (D_CLOSE0 + 28, 0.0), (last, 0.0)])
     timing.add_event("gondola", D_OPEN0, dur=D_CLOSE0 - D_OPEN0 + 200)
@@ -901,7 +1156,7 @@ def build_scene_04(hero_lib):
     timing.add_event("laughter", E0 + 70, dur=40)
     timing.add_event("gondola_open", D_OPEN0, dur=48)
     timing.add_event("gondola_close", D_CLOSE0, dur=48)
-    SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.052)
+    SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.050)
     FB_C, FB_P = D_OPEN0 + 38, D_OPEN0 + 76
     for rig, sl, fb, Ac, arc in ((rig_capy, SEAT_C, FB_C, C, 0.07), (rig_pigeon, SEAT_P, FB_P, P, 0.09)):
         a = Vector((Ac.pos[0], Ac.pos[1], Ac.pos[2]))
@@ -946,10 +1201,21 @@ def build_scene_04(hero_lib):
         kf_constraint(rig, "RideCab", fb + 34, 0.0)
         kf_constraint(rig, "RideCab", fb + 35, 1.0)
         kf_obj(rig, fb + 35, loc=tuple(STAT + Vector(sl)), rot=(0, 0, math.pi))
-    for f in range(FB_P + 40, last + 1, 10):
+    N_XF = timing.TRANSITION[SCENE]                 # frames of the cross-dissolve into scene 5
+    for f in range(FB_P + 40, last - N_XF - 40, 10):
         sec = f / 24.0
         kf_bone(rig_pigeon, "head", f, rot=(0.06 * math.sin(sec * 1.4), 0.0, 0.30 * math.sin(sec * 0.6)))
         kf_bone(rig_capy, "head", f, rot=(0.05 * math.cos(sec * 1.3), 0.0, -0.25 * math.sin(sec * 0.5)))
+    # the last N_XF frames are blended with the first N_XF frames of scene 5 (scene-5 frame = f - (last - N_XF)): the heroes make the same
+    # head / ear movements there, so the two pictures of the dissolve line up
+    for f in range(last - N_XF - 39, last + 12, 10):
+        sec = (f - (last - N_XF)) / 24.0
+        kf_bone(rig_pigeon, "head", f, rot=(0.06 * math.sin(sec * 1.4), 0.0, 0.30 * math.sin(sec * 0.6)))
+        kf_bone(rig_capy, "head", f, rot=(0.05 * math.cos(sec * 1.3), 0.0, -0.25 * math.sin(sec * 0.5)))
+        kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.2 * math.sin(sec * 3.0), 0.0))
+        kf_bone(rig_capy, "ear.R", f, rot=(0.0, -0.2 * math.sin(sec * 3.0), 0.0))
+    for b_ in ("ear.L", "ear.R"):
+        kf_bone(rig_capy, b_, last - N_XF - 60, rot=(0.0, 0.0, 0.0))
     # ------------------------------------------------------------------ life: skiers / sledders on side lines, birds
     for j in range(5):
         pr = random_person(col_life, f"S04_Walker{j}", rng, pose="stand", scale=1.0)
@@ -1071,55 +1337,45 @@ def build_scene_04(hero_lib):
              [(f_, (lambda q: (q.x, q.y, gz(q.x, q.y, 0.06)))(fc_xy(sled, f_).lerp(fc_xy(rig_pigeon, f_), 0.35))) for f_ in (E0 + 61, E0 + 100, E0 + 140, E0 + 180, E0 + 200)], lens=32, fstop=5, seed=52, name="S04_12_Unload", **K)
     add_shot(scene, col_cams, "13_ToStation", E0 + 201, [(E0 + 201, (0.6, -39.0, gz(0.6, -39.0, 0.35))), (E0 + 330, (1.0, -39.6, gz(1.0, -39.6, 0.30)))],
              [(E0 + 201, (1.0, -41.0, gz(1.0, -41.0, 0.06))), (E0 + 330, (STAT.x - 0.5, STAT.y, gz(STAT.x - 0.5, STAT.y, 0.08)))], lens=28, fstop=6, seed=53, name="S04_13_ToStation", **K)
-    add_shot(scene, col_cams, "14_Doors", E0 + 331, [(E0 + 331, (STAT.x - 1.1, STAT.y - 0.55, gz(STAT.x - 1.1, STAT.y - 0.55, 0.20))), (T_DEP - 10, (STAT.x - 0.95, STAT.y - 0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18)))],
+    cam14_ = add_shot(scene, col_cams, "14_Doors", E0 + 331, [(E0 + 331, (STAT.x - 1.1, STAT.y - 0.55, gz(STAT.x - 1.1, STAT.y - 0.55, 0.20))), (T_DEP - 10, (STAT.x - 0.95, STAT.y - 0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18)))],
              [(E0 + 331, (STAT.x - 0.15, STAT.y, STAT.z + 0.10)), (T_DEP - 10, (STAT.x - 0.1, STAT.y, STAT.z + 0.10))], lens=30, fstop=5, seed=54, name="S04_14_Doors", **K)
     def cab_pt(f, dx=0.0, dy=0.0, dz=0.14):
-        q = cab_xyz(f)
-        return (q.x + dx, q.y + dy, q.z + dz)
-    def follow(offs, step=12):
-        fs_ = [o_[0] for o_ in offs]
-        out_ = []
-        for f_ in list(range(T_DEP - 9, last, step)) + [last]:
-            dx_, dy_, dz_ = (float(np.interp(f_, fs_, [o_[i_] for o_ in offs])) for i_ in (1, 2, 3))
-            out_.append((f_, cab_pt(f_, dx_, dy_, dz_)))
-        return out_
-    cam_offs = [(T_DEP - 9, -0.85, -0.55, 0.28), (T_DEP + 60, 0.10, 0.62, 0.16), (last, 0.10, 0.62, 0.16)]
-    tgt_offs = [(T_DEP - 9, 0.0, 0.0, 0.14), (T_DEP + 60, 0.0, -0.07, 0.14), (last, 0.0, -0.07, 0.14)]
-    add_shot(scene, col_cams, "15_Depart", T_DEP - 9, follow(cam_offs), follow(tgt_offs), lens=30, fstop=4, seed=55, name="S04_15_Depart", **K)
-    cab_pts = []
-    for f_ in range(T_DEP - 6, last + 1, 3):
-        q_ = cab_xyz(f_)
-        cab_pts.append((q_.x, q_.y, q_.z + 0.445))
-    def lane_grip_z(y_):
-        s_ = d0 + (y_ - L0y)
-        w_ = sm_(min(1.0, s_ / 1.2))
-        return STAT.z + w_ * max(0.05 * s_, foot_top(GONDOLA_X, y_) + 0.03 - STAT.z) + 0.445
-    yb_ = cab_pts[-1][1]
-    for y_ in (L0y + 4.5, L0y + 6.5):
-        if y_ > yb_ + 0.05:
-            cab_pts.append((GONDOLA_X, y_, lane_grip_z(y_)))
-    y_t = L0y + 6.5
-    z_t = lane_grip_z(y_t)
-    cab_pts.append((GONDOLA_X, y_t + 1.0, z_t - 0.5))
-    cab_pts.append((GONDOLA_X, y_t + 2.5, z_t - 1.25))
-    cur_ = bpy.data.curves.new("S04_Gondola_Cable_Curve", 'CURVE')
-    cur_.dimensions = '3D'
-    cur_.bevel_depth = 0.0030
-    cur_.bevel_resolution = 2
-    spl_ = cur_.splines.new('POLY')
-    spl_.points.add(len(cab_pts) - 1)
-    for k_, (x_, y_, z_) in enumerate(cab_pts):
-        spl_.points[k_].co = (x_, y_, z_, 1.0)
-    cab_obj = bpy.data.objects.new("S04_Gondola_Cable", cur_)
-    col_env.objects.link(cab_obj)
-    cab_obj.data.materials.append(get_matte_material("Mat_Cable_S04", (0.07, 0.07, 0.08), rough=0.4, metallic=0.8))
-    for k_, ty in enumerate((L0y, L0y + 3.0, L0y + 6.5)):
-        zc_ = lane_grip_z(ty)
-        zg_ = ground.z(GONDOLA_X, ty, default=0.0)
-        h_ = zc_ - zg_ + 0.016
-        if h_ < 0.10:
-            continue
-        build_lift_tower(col_env, f"S04_Gondola_Tower_{k_}", (GONDOLA_X, ty, zg_ - 0.01), h_, masts=(-0.42, 0.42), sheaves=(0.0,))
+        """point in the cabin's own frame (x right, y towards the front wall, z up) -> world"""
+        q, yw = cab_state(f)
+        c_, s_ = math.cos(yw), math.sin(yw)
+        return (q.x + dx * c_ - dy * s_, q.y + dx * s_ + dy * c_, q.z + dz)
+    # 15_Depart: glides round the cabin as it leaves, settles in front of it and then pushes in on the red front wall until the whole frame
+    # is red (CAB_CLOSE_*).  Scene 5 opens on exactly that frame -> seamless transition through the cabin.
+    # Every key is cabin-relative and dense (a few sparse world-space keys would lag behind the moving cabin).
+    T_SETTLE = T_DEP + 60
+    T_PUSH0, T_PUSH1 = last - 135, last - N_XF          # the close-up is held (static in the picture) through the whole cross-dissolve
+    # the shot starts EXACTLY where 14_Doors ends (same camera position and aim, expressed in the standing cabin's frame): the cut is invisible and the
+    # camera then glides on from there (zero start velocity)
+    q0_ = cab_state(T_DEP - 9)[0]
+    d_cam_ = (-0.95, -0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18) - q0_.z)
+    d_tgt_ = (-0.10, 0.0, STAT.z + 0.10 - q0_.z)
+    cam_pre = [(T_DEP - 9, Vector(d_cam_)), (T_SETTLE, Vector(CAB_WIDE_CAM))]
+    tgt_pre = [(T_DEP - 9, Vector(d_tgt_)), (T_SETTLE, Vector((0.0, -0.07, 0.14)))]
+    ss_ = lambda x_: (lambda c_: c_ * c_ * (3 - 2 * c_))(max(0.0, min(1.0, x_)))
+    def depart_off(pre, wide, close, f):
+        if f <= T_SETTLE:
+            return _hermite_eval(pre, f)
+        return Vector(wide).lerp(Vector(close), ss_((f - T_PUSH0) / float(T_PUSH1 - T_PUSH0)))
+    def follow(pre, wide, close, step=6):
+        fs_ = sorted(set(list(range(T_DEP - 9, last, step)) + [T_SETTLE, T_PUSH0, T_PUSH1, last]))
+        return [(f_, cab_pt(f_, *depart_off(pre, wide, close, f_))) for f_ in fs_]
+    cam15_ = add_shot(scene, col_cams, "15_Depart", T_DEP - 9, follow(cam_pre, CAB_WIDE_CAM, CAB_CLOSE_CAM), follow(tgt_pre, (0.0, -0.07, 0.14), CAB_CLOSE_TGT),
+             lens=CAB_CLOSE_LENS, fstop=CAB_CLOSE_FSTOP, seed=55, shake=0.0006, name="S04_15_Depart", **K)
+    # same depth of field as 14_Doors at the cut, closing to the close-up aperture while the camera settles (no sudden change of background blur)
+    fs_end_ = cam15_.data.dof.aperture_fstop
+    cam15_.data.dof.aperture_fstop = cam14_.data.dof.aperture_fstop
+    cam15_.data.dof.keyframe_insert("aperture_fstop", frame=T_DEP - 9)
+    cam15_.data.dof.aperture_fstop = fs_end_
+    cam15_.data.dof.keyframe_insert("aperture_fstop", frame=T_SETTLE)
+    # the wall is lit differently in the two scenes (light salmon here, dark maroon in scene 5): a red sheet in front of the lens takes over during
+    # the last part of the push-in, so the frame is the same flat red when the dissolve starts
+    add_camera_veil(col_cams, cam15_, "S04_Veil", CAB_VEIL_RGB, [(T_PUSH1 - 35, 0.0), (T_PUSH1, 1.0), (last, 1.0)])
+    cam15_.data["wf_near"] = 0.012                    # ends 5.6 cm from the (animated) cabin wall: the automatic near clip (static meshes only) would cut it away
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
     return scene

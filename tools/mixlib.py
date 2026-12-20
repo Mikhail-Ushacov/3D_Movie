@@ -232,6 +232,36 @@ def limiter(x, ceiling_db=-1.5, look=0.005):
     return x * gr[:, None]
 
 
+# ------------------------------------------------------------------ rooms (cheap convolution reverb)
+# name: (decay to -60 dB in s, low-pass of the tail in Hz, pre-delay in s, seed)
+ROOMS = {"cabin": (0.28, 4500, 0.003, 1), "yard": (0.85, 5000, 0.015, 2), "valley": (2.4, 3200, 0.075, 3),
+         "hall": (1.6, 6500, 0.02, 4)}
+_ir_cache = {}
+
+
+def _ir(room):
+    if room not in _ir_cache:
+        dec, lpf, pre, seed = ROOMS[room]
+        n = int(dec * 1.15 * SR)
+        rng = np.random.default_rng(seed)
+        env = np.exp(-6.9 * (np.arange(n) / SR) / dec)[:, None]
+        ir = rng.standard_normal((n, 2)).astype(np.float32) * env
+        ir = filt(ir, hp=160, lp=lpf)
+        ir = np.concatenate([np.zeros((int(pre * SR), 2), np.float32), ir], axis=0)
+        ir /= np.sqrt((ir ** 2).sum(axis=0, keepdims=True)) + 1e-9      # unit energy per channel
+        _ir_cache[room] = ir.astype(np.float32)
+    return _ir_cache[room]
+
+
+def reverb(x, room, wet_db=-12.0):
+    """dry + convolved tail (longer than x by the room's decay)"""
+    ir = _ir(room)
+    wet = signal.fftconvolve(x, ir, axes=0).astype(np.float32) * db(wet_db)
+    out = wet
+    out[:len(x)] += x
+    return out
+
+
 # ------------------------------------------------------------------ the mix
 LEN = {1: 2160, 2: 3600, 3: 2400, 4: 2880, 5: 6000, 6: 1990}      # scene frames == film frames
 START = {}
@@ -258,7 +288,8 @@ class Mix:
         self.music = np.zeros((self.n, 2), np.float32)
         self.amb = np.zeros((self.n, 2), np.float32)
         self.sfx = np.zeros((self.n, 2), np.float32)
-        self.duck = []            # (t0, t1, depth_db)
+        self.duck = []            # (t0, t1, depth_db) - music only
+        self.duck_amb = []        # the same for the ambience bus ("holding the breath" before a hit)
         self.used = []            # every file spec used (validator)
         self.log = []
         self._last = {}
@@ -359,7 +390,7 @@ class Mix:
     # ---------- one-shot / looped sfx
     def sfx_item(self, scene, spec, f, gain=0.0, pan=0.0, hp=None, lp=None, trim=None, ends=None, rate=1.0,
                  fi=0.004, fo=0.05, loop_to=None, sweep=None, duck=None, auto=None, norm="peak", delay=0.0,
-                 vary=0.0, xfade=1.0, reverse=False, center=None):
+                 vary=0.0, xfade=1.0, reverse=False, center=None, verb=None):
         spec = self.pick(spec)
         x = load(spec)
         self.used.append(spec)
@@ -389,6 +420,8 @@ class Mix:
         x = x * db(gain) * fade_env(len(x), fi, fo)[:, None]
         if auto:
             x = x * auto_env(len(x), [(gt(scene, ff) - t0, d) for ff, d in auto])[:, None]
+        if verb:                                          # (room, wet dB): the tail may ring on past the end of the clip
+            x = reverb(x, verb[0], verb[1])
         if sweep is not None:
             pn = np.linspace(sweep[0], sweep[1], len(x))
             x = pan_apply(x, pn)
@@ -400,15 +433,19 @@ class Mix:
             self.duck.append((t0, t0 + len(x) / SR + hold, depth))
         self.log.append(("sfx", scene, spec, round(t0, 2), round(t0 + len(x) / SR, 2)))
 
-    def duck_window(self, scene, f0, f1, depth):
+    def duck_window(self, scene, f0, f1, depth, amb=False):
+        """music (and, with amb=True, the ambience bed too) drops by `depth` dB between the frames"""
         self.duck.append((gt(scene, f0), gt(scene, f1), depth))
+        if amb:
+            self.duck_amb.append((gt(scene, f0), gt(scene, f1), depth))
 
     # ---------- render
-    def duck_env(self):
+    def duck_env(self, items=None):
+        items = self.duck if items is None else items
         rate = 200
         m = int(self.n / SR * rate) + 2
         d = np.zeros(m)
-        for t0, t1, depth in self.duck:
+        for t0, t1, depth in items:
             a, b = int(max(t0, 0) * rate), int(t1 * rate)
             d[a:b] = np.minimum(d[a:b], depth)
         from scipy.ndimage import uniform_filter1d
@@ -421,6 +458,8 @@ class Mix:
         n_end = int(TOTAL_FRAMES / FPS * SR)
         sfxb = self.sfx * db(sfx_trim)
         ambb = self.amb * db(amb_trim)
+        if self.duck_amb:
+            ambb = ambb * (10.0 ** (self.duck_env(self.duck_amb) / 20.0)).astype(np.float32)[:, None]
         mix = (music + ambb + sfxb)[:n_end]
         lu = loudness_lufs(mix)
         g = db(target_lufs - lu)

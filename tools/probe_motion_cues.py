@@ -8,7 +8,7 @@ tower passes of lift / gondola.  Nothing in the .blend is changed or saved.
 import bpy, os, sys, json, math
 import numpy as np
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(bpy.data.filepath)) if False else os.path.abspath(bpy.data.filepath))
+ROOT = os.environ.get("WF_ROOT") or os.path.dirname(os.path.abspath(bpy.data.filepath))   # WF_ROOT: probe a copy of film.blend kept elsewhere
 sys.path.insert(0, ROOT)
 from core.compat import _fcurves_of  # noqa: E402
 
@@ -22,6 +22,25 @@ def series(obj, f0, f1, step=2):
     loc = np.array([[ev("location", i, f, obj.location[i]) for i in range(3)] for f in fr])
     yaw = np.array([ev("rotation_euler", 2, f, obj.rotation_euler[2]) for f in fr])
     return fr, loc, np.unwrap(yaw)
+
+
+def evaluated(sc, obj, f0, f1, step):
+    """world position of obj at each frame (frame_set on the scene, which must be the window scene in background mode)"""
+    bpy.context.window.scene = sc
+    fr = np.arange(f0, f1 + 1, step)
+    pts = []
+    for f in fr:
+        sc.frame_set(int(f))
+        pts.append(tuple(obj.matrix_world.translation))
+    return fr, np.array(pts)
+
+
+def tower_list(sc):
+    """(name, world position) of the lift towers; matrix_world is zero until the scene is evaluated once"""
+    bpy.context.window.scene = sc
+    sc.frame_set(sc.frame_start)
+    return [(o.name, tuple(o.matrix_world.translation)) for o in sc.objects
+            if "Tower" in o.name and o.type == 'MESH' and "Master" not in o.name]
 
 
 def ground_bvh(obj):
@@ -106,24 +125,19 @@ for who, nm in (("capy", "Rig_Capybara_S05"), ("pigeon", "Rig_Pigeon_S05")):
     a, c, s = air_and_carves(fr, loc, yaw, bvh5)
     cues["05_SkiDescent"][who] = dict(air=a, carves=c, speed=s,
                                       z0=float(loc[0, 2]), z1=float(loc[-1, 2]))
-towers = [(o.name, tuple(o.matrix_world.translation)) for o in sc.objects if "Tower" in o.name and o.type == 'MESH' and "Master" not in o.name]
+towers = tower_list(sc)
 cab = sc.objects["S05_Cab0"]
-fr, loc, yaw = series(cab, 1, 945, 2)
-cues["05_SkiDescent"]["towers_cab"] = tower_passes(fr, loc, towers, 6.0)
+fr, loc = evaluated(sc, cab, 1, 945, 3)       # the cabin is not keyed on the object: evaluate the frames
+cues["05_SkiDescent"]["towers_cab"] = tower_passes(fr, loc, towers, 3.2)
 cues["05_SkiDescent"]["n_towers"] = len(towers)
 
 # ---- scene 3: the rider chair passes towers
 sc = bpy.data.scenes["03_CableCar"]
-towers = [(o.name, tuple(o.matrix_world.translation)) for o in sc.objects if "Tower" in o.name and o.type == 'MESH']
+towers = tower_list(sc)
 rig = sc.objects["Rig_Pigeon_S03"]
 try:
-    fr = np.arange(346, 2201, 2)
-    pts = []
-    for f in fr:
-        sc.frame_set(int(f))
-        pts.append(tuple(rig.matrix_world.translation))
-    loc = np.array(pts)
-    cues["03_CableCar"]["towers_ride"] = tower_passes(fr, loc, towers, 6.0)
+    fr, loc = evaluated(sc, rig, 346, 2200, 3)
+    cues["03_CableCar"]["towers_ride"] = tower_passes(fr, loc, towers, 3.2)
     cues["03_CableCar"]["n_towers"] = len(towers)
 except Exception as e:
     print("S3 tower probe failed:", e)

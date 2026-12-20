@@ -112,6 +112,61 @@ MIX_SFX = {
     "18_missing_for_film": [2364, 1815, 182, 200, 176, 178, 339, 3141, 1304, 1198, 1137, 743],
 }
 
+# Still-missing recordings from sounds/AUDIO_AUDIT_2026-12-19.md section 4.3,
+# downloaded 2026-12-19 into sfx/19_audit_missing/ (see
+# tools/download_audit_missing.py).  Real recordings only, no attribution:
+# Freesound recordings filtered to CC0 (HQ preview MP3, ~192 kbps) and two
+# Mixkit WAVs.  Tuples: (source, id, freesound_user_id, username, title).
+# Freesound user id is only needed to build the CDN preview URL.
+AUDIT_MISSING_2026 = [
+    # 1. Ski / snowboard / sled on snow (real recordings, replaces skateboard/sand)
+    ("freesound", 592379, 3728489, "cribbler", "Ski passby"),
+    ("freesound", 379331, 7020229, "13FPanska_Marval_Lukas", "Skiing"),
+    ("freesound", 680075, 270868, "Selector", "Skiing and snowboarding"),
+    ("freesound", 720302, 13504080, "xkeril", "Ski slope"),
+    ("freesound", 667729, 9250976, "Nox_Sound", "Snowboard sequence"),
+    ("freesound", 519453, 2669559, "andriiperevodchyk", "Snowboard binding strap"),
+    ("freesound", 411598, 1093880, "whertigo", "Ski poles"),
+    ("freesound", 450847, 612689, "kyles", "Sled dragging across snow"),
+    ("freesound", 718116, 12458758, "ilmari_freesound", "Plastic toy sled pulled on snow"),
+    # 2. Capybara voice (real CC0 capybara) + guinea-pig group squeaks
+    ("freesound", 849980, 18656191, "Капыбара_12345", "Capybara"),
+    ("freesound", 583078, 9159316, "Breviceps", "Squeaking guinea pigs"),
+    ("freesound", 840081, 15895934, "TheKingOfGeeks360", "Guinea pig close squeaks"),
+    # 3. Onsen: furin wind chime; tsukubai bamboo spout is the closest CC0
+    #    recording to shishiodoshi (no CC0 shishiodoshi recording was found)
+    ("freesound", 501168, 4648939, "ayustat2001", "Furin japanese wind chime"),
+    ("freesound", 611000, 1696610, "TheWandermiles", "Tsukubai loop, bamboo water spout"),
+    ("freesound", 588244, 10029869, "Romeo_Kaleikau", "Bamboo knock"),
+    ("mixkit", 2014, None, None, "Wind chimes"),
+    # 4. Snowmobile distant/near; SnowPlow stands in for a piste groomer
+    #    (no CC0 PistenBully recording was found)
+    ("freesound", 452103, 612689, "kyles", "Snowmobile approaching from far"),
+    ("freesound", 454191, 612689, "kyles", "Snowmobile fast pass, doppler echo"),
+    ("freesound", 560871, 8949646, "craig5595", "Snowmobiles 3"),
+    ("freesound", 338256, 4205952, "PhilllChabbb", "SnowPlow"),
+    # 5. Gondola / chairlift: station, tower pass, brake and stop
+    ("freesound", 377749, 2348156, "Oscarno", "Happo gondola"),
+    ("freesound", 592378, 3728489, "cribbler", "Ski-lift riding"),
+    ("freesound", 519459, 2669559, "andriiperevodchyk", "Passing chairlift tower"),
+    ("freesound", 419316, 98337, "schafferdavid", "Inside the cable car terminal"),
+    ("freesound", 238229, 2258946, "mhtaylor67", "Cable car pulls up, stops, and pulls away"),
+    # 6. Crowd "oooh / aah" reactions (fireworks, jumps)
+    ("freesound", 264499, 3890365, "noah0189", "Crowd ooohs and ahhhs in excitement"),
+    ("freesound", 826789, 2730147, "jeffjb91", "Ooh and ahhs, man impressed"),
+    ("freesound", 264376, 1654262, "HowardV", "Small crowd gasp, shock, surprise"),
+    # 7. Snow off branches, hail/ice on glass, flags in wind
+    ("freesound", 452094, 612689, "kyles", "Forest wind blowing snow off trees"),
+    ("freesound", 116136, 2057442, "Barbamiz", "Snow falling from the trees"),
+    ("freesound", 775014, 13973196, "Vrymaa", "Snow collapse and fall"),
+    ("freesound", 654304, 2185992, "raliuga", "Hail hitting glass window"),
+    ("mixkit", 1248, None, None, "Heavy rain on car glass interior"),
+    ("freesound", 386797, 7236624, "RichieMcMullen", "Flag flap"),
+    ("freesound", 701647, 9616576, "IENBA", "Fabric flapping"),
+]
+AUDIT_MISSING_FOLDER = "sfx/19_audit_missing"
+FREESOUND_CC0_LICENSE = "CC0 1.0 (Freesound, https://freesound.org/help/faq/#licenses)"
+
 
 
 # --------------------------------------------------------------------------- #
@@ -238,6 +293,41 @@ def load_caches():
     return music_by_id, sfx_by_id
 
 
+def audit_missing_records():
+    """Records for sfx/19_audit_missing/ (Freesound CC0 + 2 Mixkit WAVs)."""
+    import urllib.parse
+
+    records = []
+    for i, (source, sid, user_id, username, title) in enumerate(AUDIT_MISSING_2026, 1):
+        title = clean_title(title)
+        if source == "freesound":
+            records.append(dict(
+                kind="sfx", folder=AUDIT_MISSING_FOLDER, index=i,
+                title=title,
+                file=f"{i:02d}_{slugify(title)}__freesound-{sid}.mp3",
+                page=f"https://freesound.org/people/{urllib.parse.quote(username)}/sounds/{sid}/",
+                url=(f"https://cdn.freesound.org/previews/{sid // 1000}/"
+                     f"{sid}_{user_id}-hq.mp3"),
+                source="Freesound", source_id=str(sid),
+                license=FREESOUND_CC0_LICENSE, ext=".mp3", referer=None,
+                scene="", duration_hint="",
+            ))
+            records[-1]["lq_url"] = (f"https://cdn.freesound.org/previews/{sid // 1000}/"
+                                     f"{sid}_{user_id}-lq.mp3")
+        else:
+            records.append(dict(
+                kind="sfx", folder=AUDIT_MISSING_FOLDER, index=i,
+                title=title,
+                file=f"{i:02d}_{slugify(title)}__mixkit-{sid}.wav",
+                page=f"https://mixkit.co/free-sound-effects/download/{sid}/",
+                url=f"https://assets.mixkit.co/active_storage/sfx/{sid}/{sid}.wav",
+                source="Mixkit", source_id=str(sid),
+                license=MIXKIT_LICENSE, ext=".wav", referer="https://mixkit.co/",
+                scene="", duration_hint="",
+            ))
+    return records
+
+
 def build_plan():
     music_by_id, sfx_by_id = load_caches()
     records, errors = [], []
@@ -295,6 +385,8 @@ def build_plan():
                 license=MIXKIT_LICENSE, ext=".wav", referer="https://mixkit.co/",
                 scene="", duration_hint=it.get("dur", ""),
             ))
+
+    records.extend(audit_missing_records())
 
     seen = set()
     for r in records:
@@ -412,6 +504,7 @@ SFX_LABEL = {
     "16_birds_animals": "Птицы, голуби, кошки, лес",
     "17_asia_percussion": "Тайко, гонги, азиатская перкуссия",
     "18_missing_for_film": "Недостающие звуки под конкретные кадры фильма (см. MISSING.md)",
+    "19_audit_missing": "Записи из аудита 2026-12-19 (раздел 4.3): лыжи/сноуборд, капибара, фурин, снегоход, гондола, «ооо» толпы, снег с веток, град по стеклу, флаги (Freesound CC0 + Mixkit)",
 }
 
 
@@ -540,6 +633,12 @@ def write_manifest(records):
                 "license": "CC0 1.0",
                 "attribution": "not required",
                 "note": "Synthesized for this project by tools/generate_library_sfx.py",
+            },
+            "Freesound": {
+                "license": "CC0 1.0",
+                "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "attribution": "not required",
+                "note": "HQ preview MP3 from the sound page (sfx/19_audit_missing only)",
             },
         },
         "folders": {},
