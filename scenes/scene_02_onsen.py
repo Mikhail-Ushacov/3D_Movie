@@ -38,7 +38,7 @@ from assets.props_extra import (
 )
 from assets.props_onsen import (
     build_ryokan, build_onsen_pool, build_wood_deck, build_wood_fence, build_stepping_stones, build_ny_bonsai,
-    build_tripod_camera,
+    build_tripod_camera, _chain_to_bm,
 )
 from assets.people import build_person, animate_driver
 from assets.capybaras_npc import (
@@ -94,7 +94,24 @@ def _build_world(col, rng):
     w = _finish(col, bm, "Onsen_Walls", [get_matte_material("Mat_House_Plaster", (0.86, 0.83, 0.78), rough=0.84),
                                          get_matte_material("Mat_Slate_Tile", (0.18, 0.20, 0.24), rough=0.68),
                                          snow])
-    build_chinese_arch(col, "Onsen_Chinese_Arch", location=(GX, -0.25, 0.0), rot_z=math.pi / 2)
+    arch = build_chinese_arch(col, "Onsen_Chinese_Arch", location=(GX, -0.25, 0.0), rot_z=math.pi / 2)
+    # gold chains: each gate lantern hangs from the arch roof underside (found by a ray cast straight up)
+    from mathutils.bvhtree import BVHTree
+    _abm = bmesh.new()
+    _abm.from_mesh(arch.data)
+    _abm.transform(arch.matrix_basis)
+    _bvh = BVHTree.FromBMesh(_abm)
+    _abm.free()
+    _cbm = bmesh.new()
+    for yy in (-0.40, -0.10):
+        z_lan_top = 0.205 + 0.0385 * 0.85
+        hit = _bvh.ray_cast((GX - 0.05, yy, z_lan_top), (0.0, 0.0, 1.0), 0.2)
+        z_roof = hit[0].z if hit[0] is not None else z_lan_top + 0.03
+        _box_to_bm(_cbm, (GX - 0.05, yy, z_roof - 0.002), (0.016, 0.016, 0.004), 0)      # hook plate on the soffit
+        _chain_to_bm(_cbm, GX - 0.05, yy, z_lan_top - 0.002, z_roof - 0.003, 0)
+    _ch, _ = finalize_mesh(_cbm, "Onsen_GateChains_Mesh", "Onsen_GateChains", col, smooth=True)
+    _cbm.free()
+    _ch.data.materials.append(get_matte_material("Mat_Lantern_Gold", (0.85, 0.64, 0.16), rough=0.35, metallic=0.85))
     for i, yy in enumerate((-0.40, -0.10)):
         lan = build_chinese_lantern(col, f"Onsen_GateLantern{i}", (GX - 0.05, yy, 0.205), color_srgb=(0.95, 0.10, 0.08), scale=0.85)
         animate_sway(lan, amp_deg=3.0, period_s=3.4 + 0.3 * i, phase=i * 1.9, axis=0, step=12)
@@ -120,7 +137,7 @@ def _build_world(col, rng):
     build_stepping_stones(col, "Onsen_Path", STEP_STONES, ground, rng)
     pts2 = [(2.9 + 0.15 * i, 0.05 + 0.02 * ((-1) ** i)) for i in range(-1, 4)]
     # stone lanterns
-    for i, (x, y, s) in enumerate(((1.02, -0.52, 1.1), (1.02, 0.02, 1.1), (1.68, 0.55, 1.0), (3.0, 0.55, 1.1), (2.2, 1.7, 1.0), (3.25, 1.55, 1.0), (1.4, -1.35, 1.0))):
+    for i, (x, y, s) in enumerate(((1.02, -0.52, 1.1), (1.02, 0.02, 1.1), (1.68, 0.55, 1.0), (3.0, 0.55, 1.1), (2.65, 1.62, 1.0), (3.25, 1.55, 1.0), (1.4, -1.35, 1.0))):
         build_stone_lantern(col, f"Onsen_StoneLantern_{i}", (x, y, ground.z(x, y)), scale=s)
         add_point_glow(col, f"Onsen_LanternGlow_{i}", (x, y, ground.z(x, y) + 0.095 * s), 0.35, (1.0, 0.72, 0.4), 0.01, flicker=0.12, seed=30 + i)
     # bamboo along the back and sides

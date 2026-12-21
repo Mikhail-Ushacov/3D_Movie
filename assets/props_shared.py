@@ -516,14 +516,19 @@ def build_chinese_arch(collection, name="Chinese_Arch", location=(0.0, 0.0, 0.0)
             v.co += Vector((sx, 0.0, 0.14))
             for f in v.link_faces:
                 f.material_index = 0
-    # Crossbeams
-    _box_to_bm(bm, (0.0, 0.0, 0.225), (0.31, 0.032, 0.026), mat_idx=0)
-    _box_to_bm(bm, (0.0, 0.0, 0.252), (0.28, 0.028, 0.018), mat_idx=1)
+    # Crossbeams (overlap the pillars so nothing floats)
+    _box_to_bm(bm, (0.0, 0.0, 0.200), (0.28, 0.024, 0.020), mat_idx=0)   # lower tie beam
+    _box_to_bm(bm, (0.0, 0.0, 0.232), (0.31, 0.032, 0.030), mat_idx=0)   # main beam
+    _box_to_bm(bm, (0.0, 0.0, 0.258), (0.27, 0.026, 0.024), mat_idx=1)   # gold plaque, sits on main beam
+    # Short posts / bracket blocks carrying the roof overhang
+    for sx in (-0.12, 0.12):
+        _box_to_bm(bm, (sx, 0.0, 0.262), (0.030, 0.036, 0.050), mat_idx=0)
+    for sx in (-0.17, 0.17):
+        _box_to_bm(bm, (sx, 0.0, 0.269), (0.028, 0.040, 0.062), mat_idx=0)
 
-    # Curved upturned pagoda roof + snow cap
-    # Curved upturned pagoda roof + snow cap
-    add_upturned_roof_to_bm(bm, cx=0.0, cy=0.0, sx=0.42, sy=0.14, z_base=0.275, thick=0.020, up_turn=0.045, ridge=0.038, mat_idx=3, nx=8, ny=6)
-    add_upturned_roof_to_bm(bm, cx=0.0, cy=0.0, sx=0.40, sy=0.13, z_base=0.290, thick=0.012, up_turn=0.045, ridge=0.038, mat_idx=4, nx=8, ny=6)
+    # Curved upturned pagoda roof (underside rests on posts/plaque) + snow cap directly on top
+    add_upturned_roof_to_bm(bm, cx=0.0, cy=0.0, sx=0.42, sy=0.14, z_base=0.242, thick=0.020, up_turn=0.045, ridge=0.038, mat_idx=3, nx=8, ny=6)
+    add_upturned_roof_to_bm(bm, cx=0.0, cy=0.0, sx=0.40, sy=0.13, z_base=0.257, thick=0.012, up_turn=0.045, ridge=0.038, mat_idx=4, nx=8, ny=6)
 
     obj, _ = finalize_mesh(bm, name + "_Mesh", name, collection, smooth=False)
     bm.free()
