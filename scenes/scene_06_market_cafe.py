@@ -40,8 +40,8 @@ from assets.props_extra import animate_flicker
 SCENE = "06_Market_Cafe"
 DZ = 0.10                           # veranda deck height above the plaza
 TABLE = (1.50, -0.20)
-TAIL_TUCKED, TAIL_SEATED = 1.55, 0.30      # tail_base rotation (rad): pressed to the back / resting in the chair gap
-PIGEON_CX = TABLE[0] - 0.152            # pigeon's chair/seat x: far enough that its chest stays clear of the table disc (r=0.087)
+TAIL_TUCKED, TAIL_SEATED = 1.95, 0.30      # tail_base rotation (rad): pressed to the back / resting in the chair gap
+PIGEON_CX = TABLE[0] - 0.144            # pigeon's chair/seat x: far enough that its chest stays clear of the table disc (r=0.087)
 STREET_Y = -0.10
 STALLS_N = [-5.36, -4.38, -3.40, -2.42, -1.44]
 KINDS = ["sweets", "toys", "wine", "sweets", "toys", "wine"]
@@ -156,16 +156,16 @@ def build_table_setting(col, props_col):
     # the pigeon's chair: open back (two posts + top rail + low rail) so its tail can rest in the gap between the rails
     cy = ty + 0.01
     pcx = PIGEON_CX
-    seat_cx = pcx - 0.011                         # seat spans pigeon-local y -0.034 .. 0.056 (rear edge just ahead of the tail root)
-    _box_to_bm(bm, (seat_cx, cy, DZ + 0.034), (0.090, 0.075, 0.008), 0)
-    _box_to_bm(bm, (seat_cx, cy, DZ + 0.040), (0.082, 0.067, 0.006), 2)
-    for lx in (pcx - 0.064, pcx + 0.026):
+    seat_cx = pcx - 0.021                         # seat spans pigeon-local y -0.014 .. 0.056 (body ends at y~0.052, back posts at 0.056..0.064)
+    _box_to_bm(bm, (seat_cx, cy, DZ + 0.034), (0.070, 0.075, 0.008), 0)
+    _box_to_bm(bm, (seat_cx, cy, DZ + 0.040), (0.062, 0.067, 0.006), 2)
+    for lx in (pcx - 0.060, pcx + 0.006):
         for ly in (-0.034, 0.034):
             _box_to_bm(bm, (lx, cy + ly, DZ + 0.016), (0.008, 0.008, 0.032), 0)
     for ly in (-0.034, 0.034):                    # back posts rise above the seat
-        _box_to_bm(bm, (pcx - 0.064, cy + ly, DZ + 0.070), (0.008, 0.008, 0.080), 0)
-    _box_to_bm(bm, (pcx - 0.064, cy, DZ + 0.103), (0.008, 0.076, 0.012), 0)    # top rail
-    _box_to_bm(bm, (pcx - 0.064, cy, DZ + 0.011), (0.008, 0.076, 0.010), 0)    # low rail under the tail
+        _box_to_bm(bm, (pcx - 0.060, cy + ly, DZ + 0.070), (0.008, 0.008, 0.080), 0)
+    _box_to_bm(bm, (pcx - 0.060, cy, DZ + 0.103), (0.008, 0.076, 0.012), 0)    # top rail
+    _box_to_bm(bm, (pcx - 0.060, cy, DZ + 0.011), (0.008, 0.076, 0.010), 0)    # low rail under the tail
     for cx in (tx + 0.105,):
         _box_to_bm(bm, (cx, cy, DZ + 0.034), (0.065, 0.065, 0.008), 0)
         _box_to_bm(bm, (cx, cy, DZ + 0.040), (0.056, 0.056, 0.006), 2)
