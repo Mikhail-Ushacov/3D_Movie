@@ -661,7 +661,8 @@ def _lift_into_surface(rig, frames, gs, mesh_prefixes, airs):
             tops.append((o, bvhtree.BVHTree.FromObject(o.evaluated_get(dg), dg),
                          (min(v.x for v in bb) - 0.3, max(v.x for v in bb) + 0.3, min(v.y for v in bb) - 0.3, max(v.y for v in bb) + 0.3)))
     meshes = [c for c in rig.children if c.type == 'MESH' and not c.name.startswith("S05_Snow") and "Hold" not in c.name and "Final" not in c.name]
-    fc = rig.animation_data.action.fcurves.find("location", index=2) if rig.animation_data and rig.animation_data.action else None
+    from core.compat import _fcurves_of
+    fc = next((c for c in _fcurves_of(rig) if c.data_path == "location" and c.array_index == 2), None)
     f_keep = scn.frame_current
     base, need = {}, {}
     in_air = lambda f: any(a_['f0'] <= f <= a_['f1'] for a_ in airs)
