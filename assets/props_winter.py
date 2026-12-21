@@ -47,17 +47,109 @@ def _gumdrop(bm, p, r, mat, sq=0.75):
             f.material_index = mat
 
 
-def _candy_cane(bm, base, h, r, mat_a, mat_b, segs=6):
+def _candy_cane(bm, base, h, r, mat_a, mat_b, segs=6, hook_dir=1.0):
     """Straight pole with spiral red/white bands and a hook on top."""
     n = 8
     for k in range(n):
         _limb(bm, (base[0], base[1], base[2] + h * k / n), (base[0], base[1], base[2] + h * (k + 1) / n), r, r, mat_a if k % 2 == 0 else mat_b, segs=segs)
     top = (base[0], base[1], base[2] + h)
-    hook = [(top[0] + r * 4 * math.sin(a), top[1], top[2] + r * 4 * (1 - math.cos(a))) for a in (0.3, 0.9, 1.5, 2.1, 2.7)]
+    hook = [(top[0] + hook_dir * r * 4 * math.sin(a), top[1], top[2] + r * 4 * (1 - math.cos(a))) for a in (0.3, 0.9, 1.5, 2.1, 2.7)]
     prev = top
     for k, p in enumerate(hook):
         _limb(bm, prev, p, r, r, mat_a if k % 2 == 0 else mat_b, segs=segs)
         prev = p
+
+
+def get_candy_cane_material():
+    """Hard-candy cane: smooth glossy white sugar with a spiral red band and thin red pinstripes (driven by the tube's UVs:
+    u = angle around the tube, v = length along it in metres)."""
+    from core.compat import srgb_to_linear, set_bsdf, get_mat_tree
+    from core.materials import _cached
+
+    def _build():
+        mat = bpy.data.materials.new("Mat_Candy_Cane_Spiral")
+        nt = get_mat_tree(mat)
+        nodes, links = nt.nodes, nt.links
+        nodes.clear()
+        out = nodes.new('ShaderNodeOutputMaterial')
+        bsdf = nodes.new('ShaderNodeBsdfPrincipled')
+        uv = nodes.new('ShaderNodeUVMap')
+        sep = nodes.new('ShaderNodeSeparateXYZ')
+        mu = nodes.new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; mu.inputs[1].default_value = 3.0          # 3 spiral bands round the tube
+        mv = nodes.new('ShaderNodeMath'); mv.operation = 'MULTIPLY'; mv.inputs[1].default_value = 1.0 / 0.024  # one wrap per 2.4 cm
+        add = nodes.new('ShaderNodeMath'); add.operation = 'ADD'
+        fr = nodes.new('ShaderNodeMath'); fr.operation = 'FRACT'
+        ramp = nodes.new('ShaderNodeValToRGB')
+        ramp.color_ramp.interpolation = 'CONSTANT'
+        W = tuple(srgb_to_linear((0.97, 0.95, 0.93)))
+        R = tuple(srgb_to_linear((0.82, 0.06, 0.08)))
+        W = W[:3] + (1.0,); R = R[:3] + (1.0,)
+        stops = [(0.00, R), (0.34, W), (0.52, R), (0.54, W), (0.62, R), (0.64, W), (0.72, R), (0.735, W)]
+        els = ramp.color_ramp.elements
+        els[0].position, els[0].color = stops[0]
+        els[1].position, els[1].color = stops[1]
+        for pos, col in stops[2:]:
+            e = els.new(pos); e.color = col
+        set_bsdf(bsdf, 'Roughness', 0.18)
+        set_bsdf(bsdf, 'Coat Weight', 0.5)
+        set_bsdf(bsdf, 'Specular IOR Level', 0.5)
+        links.new(uv.outputs['UV'], sep.inputs['Vector'])
+        links.new(sep.outputs['X'], mu.inputs[0])
+        links.new(sep.outputs['Y'], mv.inputs[0])
+        links.new(mu.outputs['Value'], add.inputs[0])
+        links.new(mv.outputs['Value'], add.inputs[1])
+        links.new(add.outputs['Value'], fr.inputs[0])
+        links.new(fr.outputs['Value'], ramp.inputs['Fac'])
+        links.new(ramp.outputs['Color'], bsdf.inputs['Base Color'])
+        links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+        return mat
+    return _cached("Mat_Candy_Cane_Spiral", _build)
+
+
+def _candy_cane_smooth(bm, base, h, r, mat, hook_dir=1.0, hook_r=None, arc_deg=195.0, ns=14, seg_len=0.0015):
+    """One continuous smooth tube: straight shaft of height h, then a round J-hook (centre-line radius hook_r, arc_deg) curling
+    towards +x*hook_dir, tip pointing down - like a real candy cane.  UVs: u = angle round the tube (0..1), v = length (m)."""
+    hook_r = hook_r if hook_r is not None else 3.4 * r
+    uvl = bm.loops.layers.uv.verify() if hasattr(bm.loops.layers.uv, "verify") else bm.loops.layers.uv.new("UVMap")
+    path = []                                   # (x, z) along the centre line, plus tangent
+    n_shaft = max(2, int(h / seg_len))
+    for i in range(n_shaft + 1):
+        path.append((0.0, h * i / n_shaft, 0.0, 1.0))
+    arc = math.radians(arc_deg)
+    n_arc = max(8, int(arc * hook_r / seg_len))
+    for i in range(1, n_arc + 1):
+        a = arc * i / n_arc
+        path.append((hook_r * (1.0 - math.cos(a)), h + hook_r * math.sin(a), math.sin(a), math.cos(a)))
+    rings, vlen, prev = [], [], None
+    acc = 0.0
+    for (x, z, tx, tz) in path:
+        if prev is not None:
+            acc += math.hypot(x - prev[0], z - prev[1])
+        prev = (x, z)
+        nx, nz = tz, -tx                        # in-plane normal (right of the tangent)
+        ring = []
+        for k in range(ns):
+            ph = 2 * math.pi * k / ns
+            c, s_ = math.cos(ph) * r, math.sin(ph) * r
+            ring.append(bm.verts.new((base[0] + hook_dir * (x + c * nx), base[1] + s_, base[2] + z + c * nz)))
+        rings.append(ring); vlen.append(acc)
+    for i in range(len(rings) - 1):
+        for k in range(ns):
+            k2 = (k + 1) % ns
+            f = bm.faces.new((rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k]))
+            f.material_index = mat
+            for lp, (u, v) in zip(f.loops, ((k / ns, vlen[i]), ((k + 1) / ns, vlen[i]), ((k + 1) / ns, vlen[i + 1]), (k / ns, vlen[i + 1]))):
+                lp[uvl].uv = (u, v)
+    # rounded end caps
+    for ring, up in ((rings[0], False), (rings[-1], True)):
+        c = Vector((sum(v.co.x for v in ring) / ns, sum(v.co.y for v in ring) / ns, sum(v.co.z for v in ring) / ns))
+        cv = bm.verts.new(c)
+        for k in range(ns):
+            k2 = (k + 1) % ns
+            f = bm.faces.new((cv, ring[k], ring[k2]) if up else (cv, ring[k2], ring[k]))
+            f.material_index = mat
+            for lp in f.loops:
+                lp[uvl].uv = (0.0, 0.0)
 
 
 # ------------------------------------------------------------------ fairy-tale gingerbread house
@@ -797,11 +889,12 @@ def build_cocoa_cup(col, name, loc, rot_z=0.0, srgb=(0.86, 0.30, 0.22)):
     bmesh.ops.recalc_face_normals(bm, faces=hfaces)
     for (mx, my) in ((0.006, 0.004), (-0.008, 0.002), (0.0, -0.010), (-0.003, 0.010), (0.010, -0.006)):
         _sphere(bm, (mx, my, 0.0325), (0.0058, 0.0058, 0.0050), 2, 1)
-    _candy_cane(bm, (-0.012, 0.0, 0.030), 0.028, 0.0013, 3, 2, segs=4)
+    _candy_cane_smooth(bm, (-0.012, 0.0, 0.030), 0.026, 0.0016, 4, hook_dir=-1.0)
     mats = [get_matte_material(name + "_Ceramic", srgb, rough=0.2, coat=0.6),
             get_matte_material("Mat_Cocoa", (0.16, 0.07, 0.04), rough=0.3),
             get_matte_material("Mat_Marshmallow", (0.98, 0.95, 0.92), rough=0.7, bump_str=0.3),
-            get_matte_material("Mat_Candy_Red", (0.85, 0.09, 0.09), rough=0.28, coat=0.5)]
+            get_matte_material("Mat_Candy_Red", (0.85, 0.09, 0.09), rough=0.28, coat=0.5),
+            get_candy_cane_material()]
     obj = _finish(col, bm, name, mats, loc=loc, rot=rot_z, smooth=True)
     return obj, (loc[0], loc[1], loc[2] + 0.04)
 

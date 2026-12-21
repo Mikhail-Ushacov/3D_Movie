@@ -40,6 +40,8 @@ from assets.props_extra import animate_flicker
 SCENE = "06_Market_Cafe"
 DZ = 0.10                           # veranda deck height above the plaza
 TABLE = (1.50, -0.20)
+TAIL_TUCKED, TAIL_SEATED = 1.55, 0.30      # tail_base rotation (rad): pressed to the back / resting in the chair gap
+PIGEON_CX = TABLE[0] - 0.152            # pigeon's chair/seat x: far enough that its chest stays clear of the table disc (r=0.087)
 STREET_Y = -0.10
 STALLS_N = [-5.36, -4.38, -3.40, -2.42, -1.44]
 KINDS = ["sweets", "toys", "wine", "sweets", "toys", "wine"]
@@ -151,8 +153,20 @@ def build_table_setting(col, props_col):
         for f in v.link_faces:
             f.material_index = 0
     # chairs
-    for cx in (tx - 0.105, tx + 0.105):
-        cy = ty + 0.01
+    # the pigeon's chair: open back (two posts + top rail + low rail) so its tail can rest in the gap between the rails
+    cy = ty + 0.01
+    pcx = PIGEON_CX
+    seat_cx = pcx - 0.011                         # seat spans pigeon-local y -0.034 .. 0.056 (rear edge just ahead of the tail root)
+    _box_to_bm(bm, (seat_cx, cy, DZ + 0.034), (0.090, 0.075, 0.008), 0)
+    _box_to_bm(bm, (seat_cx, cy, DZ + 0.040), (0.082, 0.067, 0.006), 2)
+    for lx in (pcx - 0.064, pcx + 0.026):
+        for ly in (-0.034, 0.034):
+            _box_to_bm(bm, (lx, cy + ly, DZ + 0.016), (0.008, 0.008, 0.032), 0)
+    for ly in (-0.034, 0.034):                    # back posts rise above the seat
+        _box_to_bm(bm, (pcx - 0.064, cy + ly, DZ + 0.070), (0.008, 0.008, 0.080), 0)
+    _box_to_bm(bm, (pcx - 0.064, cy, DZ + 0.103), (0.008, 0.076, 0.012), 0)    # top rail
+    _box_to_bm(bm, (pcx - 0.064, cy, DZ + 0.011), (0.008, 0.076, 0.010), 0)    # low rail under the tail
+    for cx in (tx + 0.105,):
         _box_to_bm(bm, (cx, cy, DZ + 0.034), (0.065, 0.065, 0.008), 0)
         _box_to_bm(bm, (cx, cy, DZ + 0.040), (0.056, 0.056, 0.006), 2)
         for lx in (-0.026, 0.026):
@@ -201,10 +215,16 @@ def build_table_setting(col, props_col):
     # mini tree + candle lantern
     build_xmas_tree(props_col, "Table_Tree", (tx + 0.0, ty - 0.050, ts), height=0.085, seed=2, with_lights=True)
     bm = bmesh.new()
-    _box_to_bm(bm, (tx + 0.0, ty + 0.025, ts + 0.015), (0.020, 0.020, 0.030), 0)
-    _box_to_bm(bm, (tx + 0.0, ty + 0.025, ts + 0.015), (0.016, 0.016, 0.028), 1)
+    lx_, ly_ = tx + 0.0, ty + 0.025
+    _box_to_bm(bm, (lx_, ly_, ts + 0.002), (0.022, 0.022, 0.004), 0)            # base
+    _box_to_bm(bm, (lx_, ly_, ts + 0.029), (0.024, 0.024, 0.004), 0)            # cap
+    _box_to_bm(bm, (lx_, ly_, ts + 0.033), (0.012, 0.012, 0.004), 0)            # cap top knob
+    for dx_ in (-0.0095, 0.0095):
+        for dy_ in (-0.0095, 0.0095):
+            _box_to_bm(bm, (lx_ + dx_, ly_ + dy_, ts + 0.0155), (0.003, 0.003, 0.025), 0)   # corner posts
+    _box_to_bm(bm, (lx_, ly_, ts + 0.0155), (0.014, 0.014, 0.022), 1)           # glowing candle glass (inside the posts)
     _finish(props_col, bm, "Table_Lantern", [get_matte_material("Mat_Lantern_Frame", (0.12, 0.10, 0.08), rough=0.4, metallic=0.8),
-                                            get_emissive_material("Mat_Lantern_Glow", (1.0, 0.72, 0.32), strength=9.0)])
+                                            get_emissive_material("Mat_Lantern_Glow_v2", (1.0, 0.72, 0.32), strength=3.0)])
     add_point_glow(props_col, "Table_Lamp", (tx, ty + 0.025, ts + 0.04), 1.6, (1.0, 0.78, 0.5), 0.02, flicker=0.08, seed=3)
     add_point_glow(props_col, "Table_Fill", (tx, ty + 0.10, tz + 0.18), 2.2, (1.0, 0.82, 0.6), 0.04)
     return (s1, s2)
@@ -988,12 +1008,14 @@ def build_scene_06(hero_lib):
     timing.add_event("steps_wood", 481, dur=80)
     timing.add_event("cup_clink", 605, dur=20)
     # up the steps, to the chairs
-    cx_p, cx_c = TABLE[0] - 0.105, TABLE[0] + 0.105
+    cx_p, cx_c = PIGEON_CX, TABLE[0] + 0.105
     P.walk(481, 560, [(0.45, -0.10), (cx_p, TABLE[1] + 0.12)], step_frames=2)
     C.walk(481, 560, [(0.45, -0.30), (cx_c, TABLE[1] + 0.12)], step_frames=2)
     set_key_interp('BEZIER')
     seat_z = DZ + 0.049
     pose_pigeon_seated(rig_pigeon, 561, leg_angle=0.0, lean=0.0, wing_spread=0.0)
+    kf_bone(rig_pigeon, "tail_base", 561, rot=(0.0, 0.0, 0.0))
+    kf_bone(rig_pigeon, "tail_base", 574, rot=(TAIL_TUCKED, 0.0, 0.0))     # tail pressed up against the back while it hops onto the chair
     seat_yaw = {}                             # final yaw of each hero on the chair (held to the end: no slow 360-degree drift)
     for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, 566, C.yaw), (rig_pigeon, cx_p, 1.45, 576, P.yaw)):
         a = _rig_loc_at(rig, 560)
@@ -1009,6 +1031,8 @@ def build_scene_06(hero_lib):
             pos = Vector(a).lerp(b, e) + Vector((0, 0, math.sin(math.pi * e) * 0.04))
             kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, y_in + dyaw * e))
     pose_pigeon_seated(rig_pigeon, 600, leg_angle=1.15, lean=0.06, wing_spread=0.06)
+    kf_bone(rig_pigeon, "tail_base", 600, rot=(TAIL_TUCKED, 0.0, 0.0))     # stays tucked until it has sat down
+    kf_bone(rig_pigeon, "tail_base", 618, rot=(TAIL_SEATED, 0.0, 0.0))    # then relaxes into the gap in the chair back
     pose_capybara_seated(rig_capy, 590, lean=0.04, foot_tuck=0.38)
     for f in range(601, last + 1, 14):
         sec = f / 24.0
