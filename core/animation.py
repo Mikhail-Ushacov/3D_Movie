@@ -193,10 +193,12 @@ def key_pigeon_root_drop(rig, frame, dz):
     kf_bone(rig, "root", frame, loc=tuple(local))
 
 
-def pose_pigeon_seated(rig, frame, leg_angle=1.15, lean=0.10, wing_spread=0.12, drop=PIGEON_SEAT_DROP):
+def pose_pigeon_seated(rig, frame, leg_angle=1.15, lean=0.10, wing_spread=0.12, drop=PIGEON_SEAT_DROP, tail_tuck=None):
     set_key_interp('BEZIER')
     key_pigeon_root_drop(rig, frame, drop * max(0.0, min(1.0, leg_angle / 1.1)))
     kf_bone(rig, "pelvis", frame, rot=(lean, 0.0, 0.0))
+    if tail_tuck is not None:
+        kf_bone(rig, "tail_base", frame, rot=(tail_tuck, 0.0, 0.0))
     kf_bone(rig, "leg.L", frame, rot=(-leg_angle, 0.0, 0.0))
     kf_bone(rig, "leg.R", frame, rot=(-leg_angle, 0.0, 0.0))
     kf_bone(rig, "foot.L", frame, rot=(0.45, 0.0, 0.0))

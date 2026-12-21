@@ -1156,7 +1156,7 @@ def build_scene_04(hero_lib):
     timing.add_event("laughter", E0 + 70, dur=40)
     timing.add_event("gondola_open", D_OPEN0, dur=48)
     timing.add_event("gondola_close", D_CLOSE0, dur=48)
-    SEAT_P, SEAT_C = (-0.065, -0.070, 0.050), (0.065, -0.070, 0.050)
+    SEAT_P, SEAT_C = (-0.065, -0.050, 0.050), (0.065, -0.070, 0.050)
     FB_C, FB_P = D_OPEN0 + 38, D_OPEN0 + 76
     for rig, sl, fb, Ac, arc in ((rig_capy, SEAT_C, FB_C, C, 0.07), (rig_pigeon, SEAT_P, FB_P, P, 0.09)):
         a = Vector((Ac.pos[0], Ac.pos[1], Ac.pos[2]))

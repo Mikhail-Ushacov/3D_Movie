@@ -437,7 +437,7 @@ def build_tripod_camera(col, name, loc, rot_z=0.0, scale=1.0):
     for k in range(3):
         a = 2 * math.pi * k / 3 + math.pi / 2
         _limb(bm, (0, 0, top), (0.055 * math.cos(a), 0.055 * math.sin(a), 0.0), 0.0032, 0.0022, 0, segs=6)
-    _cyl(bm, (0, 0, top + 0.004), 0.012, 0.012, 0.008, 0, 10)
+    _cyl(bm, (0, 0, top + 0.009), 0.012, 0.012, 0.018, 0, 10)
     leg = _finish(col, bm, name + "_Legs", [get_matte_material("Mat_Tripod", (0.10, 0.10, 0.12), rough=0.4, metallic=0.6)], smooth=True)
     leg.parent = root
     bm = bmesh.new()

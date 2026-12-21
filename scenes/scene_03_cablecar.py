@@ -299,6 +299,13 @@ def build_village(col, ground, rng):
             place_chalet(f"Village_{i}_{row}", x, y, math.radians(rng.choice((0, 180)) + rng.uniform(-10, 10)),
                          w=rng.uniform(0.5, 0.8), d=rng.uniform(0.4, 0.55), h=rng.uniform(0.2, 0.32),
                          scale=rng.uniform(1.0, 1.5), mat_wall=rng.choice(((0.40, 0.24, 0.13), (0.50, 0.30, 0.15), (0.33, 0.22, 0.16), (0.58, 0.24, 0.16))))
+    # valley houses are spread after placement, so the random draws above stay the same and the riders keep their timing
+    for i in range(14):
+        for row in (0, 1):
+            hs = bpy.data.objects.get(f"Village_{i}_{row}")
+            if hs is not None:
+                hs.location.x = (-6.0 + 1.3 * i) + 0.25 * (hs.location.x - (-5.5 + 0.9 * i))
+                hs.scale = tuple(0.85 * c for c in hs.scale)
     # vehicles
     sm1 = build_snowmobile(col, "Snowmobile_A", (1.40, 0.20, zat(1.40, 0.20)), rot_z=math.radians(160), scale=1.5)
     build_snowmobile(col, "Snowmobile_B", (1.55, 0.50, zat(1.55, 0.50)), rot_z=math.radians(200), scale=1.5, srgb=(0.15, 0.4, 0.85))
@@ -557,9 +564,10 @@ def build_scene_03(hero_lib):
     riders = []
     kinds = ['ski', 'ski', 'board', 'sled', 'ski', 'board', 'sled', 'ski', 'board', 'ski', 'sled', 'ski', 'board', 'ski', 'sled', 'ski']
     f_start = -200
+    SPAWN_DELAY = {4: 41, 12: -47, 13: 293, 14: 688, 15: 538, 16: 427, 19: 143, 20: 12}   # start point in frame: delay the appearance until it is off-screen
     for j, kind in enumerate(kinds * 2):
         r = runs[j % len(runs)]
-        f0 = f_start + j * 78 + rng.randint(0, 30)
+        f0 = f_start + j * 78 + rng.randint(0, 30) + SPAWN_DELAY.get(j, 0)
         dur = {'ski': 640, 'board': 700, 'sled': 880}[kind] + rng.randint(-60, 60)
         if f0 + dur < first or f0 > last:
             continue
