@@ -167,6 +167,67 @@ AUDIT_MISSING_2026 = [
 AUDIT_MISSING_FOLDER = "sfx/19_audit_missing"
 FREESOUND_CC0_LICENSE = "CC0 1.0 (Freesound, https://freesound.org/help/faq/#licenses)"
 
+# Extra recordings downloaded 2026-12-20 into sfx/20_rework_2026/ (see
+# tools/download_rework_2026.py): alternative door_open/door_close/steps
+# sounds for the events in core/timing.py + the gaps from
+# sounds/AUDIO_REWORK_2026-12-20.md section 5.1.  Existing files are kept.
+# Tuples: (source, id, freesound_user_id_or_ia_filename, username, title).
+REWORK_2026 = [
+    # door_open / door_close alternatives (car doors, matched pair first)
+    ("freesound", 488056, 4763661, "BenDrain", "Car door open"),
+    ("freesound", 488053, 4763661, "BenDrain", "Car door close"),
+    ("freesound", 556690, 5620304, "NachtmahrTV", "Car door open and close"),
+    ("freesound", 778421, 8927049, "BlondPanda", "Car door closing, dull"),
+    ("freesound", 260078, 3877322, "supersnd", "Car door opening variant"),
+    ("mixkit", 1637, None, None, "Train door open"),
+    ("mixkit", 1638, None, None, "Train door close"),
+    ("mixkit", 201, None, None, "Prison metal door close"),
+    # steps (regular walking): snow variants + pavement pair walking
+    ("freesound", 613849, 9250976, "Nox_Sound", "Footsteps, mountain boots in snow"),
+    ("freesound", 335416, 2367139, "petebuchwald", "Walking in snow, stereo"),
+    ("freesound", 559459, 2679905, "mshahen", "Walking in hard crunchy snow"),
+    ("freesound", 682773, 14662423, "thomasanthony321", "Walking footsteps on pavement"),
+    ("freesound", 334457, 2367065, "evsecrets", "Two people footsteps, wet cement sidewalk"),
+    ("mixkit", 537, None, None, "Footsteps in deep mud"),
+    ("mixkit", 541, None, None, "Footsteps on hay loop"),
+    # capybara voice variety (guinea-pig stand-ins; only one real CC0 capybara
+    # recording exists in the sources checked, already in 19_audit_missing)
+    ("freesound", 583077, 9159316, "Breviceps", "Purring guinea pig"),
+    ("freesound", 479607, 2524442, "craigsmith", "Close hungry guinea pig"),
+    ("freesound", 435748, 3450800, "RICHERlandTV", "Guinea pig squeak, single"),
+    ("freesound", 459951, 6971826, "Karola3206", "Cute guinea pig"),
+    # soft snow impact (closest CC0 to a snow landing puff found: snowball hit)
+    ("freesound", 378059, 2341984, "bajko", "Snowball hit"),
+    # clean ski glide (cross-country, no music/voices in title)
+    ("freesound", 588618, 12244617, "Urkki69", "Cross country skiing"),
+    ("freesound", 394003, 7414526, "DigPro120", "Skiing, cross country"),
+    # real shishiodoshi: Internet Archive field recording, Shisendo garden,
+    # Kyoto (item licenseurl = publicdomain; the user_id slot holds the
+    # archive filename, username slot is unused)
+    ("ia", "20051009_YoyogiParkMeijiShrine", "06-20051013_Jardin.wav", None,
+     "Shishiodoshi in Shisendo garden"),
+    # pigeon wings, close
+    ("freesound", 414671, 6651484, "zouzmusic", "Short pigeon wing flap"),
+    ("freesound", 689998, 2247456, "Kinoton", "Pigeon flies away, flapping wings"),
+    # wet stones / wooden veranda steps
+    ("freesound", 398680, 4162229, "Dominik_W", "Footsteps walking on stones at the beach"),
+    ("freesound", 575898, 3283195, "VMan533", "Wooden floor, old, creaking, footsteps"),
+    # brake squeal fragment (car brakes; trim to the squeal in the mix)
+    ("freesound", 456764, 9514571, "WavJunction.com", "Car brakes squeak, screech, stop"),
+    # cloth / jacket rustle
+    ("freesound", 658410, 9616576, "IENBA", "Nylon jacket or raincoat"),
+    ("freesound", 850705, 9616576, "IENBA", "Soft fabric rustle"),
+    # winter birds (chickadees) and snowfall texture
+    ("freesound", 454024, 612689, "kyles", "Winter birds, chickadees in forest"),
+    ("freesound", 455929, 6253486, "florianreichelt", "Fresh and light snowfall"),
+    # cafe steam (milk frothing / steam wand)
+    ("freesound", 718196, 9931663, "markdmurray", "Milk frothing and cleaning steam wand"),
+    # cable car departure (clunks/creaks to trim)
+    ("freesound", 238230, 2258946, "mhtaylor67", "Cable car leaving stop"),
+]
+REWORK_2026_FOLDER = "sfx/20_rework_2026"
+IA_PD_LICENSE = "Public domain (Internet Archive item licenseurl=publicdomain)"
+
 
 
 # --------------------------------------------------------------------------- #
@@ -328,6 +389,53 @@ def audit_missing_records():
     return records
 
 
+def rework_records():
+    """Records for sfx/20_rework_2026/ (Freesound CC0 HQ previews, Mixkit WAVs,
+    one Internet Archive PD field recording)."""
+    import urllib.parse
+
+    records = []
+    for i, (source, sid, user_id, username, title) in enumerate(REWORK_2026, 1):
+        title = clean_title(title)
+        if source == "freesound":
+            records.append(dict(
+                kind="sfx", folder=REWORK_2026_FOLDER, index=i,
+                title=title,
+                file=f"{i:02d}_{slugify(title)}__freesound-{sid}.mp3",
+                page=f"https://freesound.org/people/{urllib.parse.quote(username)}/sounds/{sid}/",
+                url=(f"https://cdn.freesound.org/previews/{sid // 1000}/"
+                     f"{sid}_{user_id}-hq.mp3"),
+                source="Freesound", source_id=str(sid),
+                license=FREESOUND_CC0_LICENSE, ext=".mp3", referer=None,
+                scene="", duration_hint="",
+            ))
+            records[-1]["lq_url"] = (f"https://cdn.freesound.org/previews/{sid // 1000}/"
+                                     f"{sid}_{user_id}-lq.mp3")
+        elif source == "mixkit":
+            records.append(dict(
+                kind="sfx", folder=REWORK_2026_FOLDER, index=i,
+                title=title,
+                file=f"{i:02d}_{slugify(title)}__mixkit-{sid}.wav",
+                page=f"https://mixkit.co/free-sound-effects/download/{sid}/",
+                url=f"https://assets.mixkit.co/active_storage/sfx/{sid}/{sid}.wav",
+                source="Mixkit", source_id=str(sid),
+                license=MIXKIT_LICENSE, ext=".wav", referer="https://mixkit.co/",
+                scene="", duration_hint="",
+            ))
+        else:  # ia: sid = archive identifier, user_id slot = filename in the item
+            records.append(dict(
+                kind="sfx", folder=REWORK_2026_FOLDER, index=i,
+                title=title,
+                file=f"{i:02d}_{slugify(title)}__ia-{sid}.wav",
+                page=f"https://archive.org/details/{sid}",
+                url=f"https://archive.org/download/{sid}/{user_id}",
+                source="Internet Archive", source_id=str(sid),
+                license=IA_PD_LICENSE, ext=".wav", referer=None,
+                scene="", duration_hint="",
+            ))
+    return records
+
+
 def build_plan():
     music_by_id, sfx_by_id = load_caches()
     records, errors = [], []
@@ -387,6 +495,7 @@ def build_plan():
             ))
 
     records.extend(audit_missing_records())
+    records.extend(rework_records())
 
     seen = set()
     for r in records:
@@ -505,6 +614,7 @@ SFX_LABEL = {
     "17_asia_percussion": "Тайко, гонги, азиатская перкуссия",
     "18_missing_for_film": "Недостающие звуки под конкретные кадры фильма (см. MISSING.md)",
     "19_audit_missing": "Записи из аудита 2026-12-19 (раздел 4.3): лыжи/сноуборд, капибара, фурин, снегоход, гондола, «ооо» толпы, снег с веток, град по стеклу, флаги (Freesound CC0 + Mixkit)",
+    "20_rework_2026": "Записи из реворка 2026-12-20 (раздел 5.1): другие двери (car/train/metal), другие шаги (снег/тротуар/грязь/сено), голоса капибары (морские свинки), снежный удар, чистый ход лыж, настоящий шишиодоси (IA PD), крылья голубя, мокрый камень и веранда, тормоз, ткань куртки, зимние птицы, снегопад, пар кофемашины, уход кабеля (Freesound CC0 + Mixkit + Internet Archive)",
 }
 
 
@@ -639,6 +749,12 @@ def write_manifest(records):
                 "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
                 "attribution": "not required",
                 "note": "HQ preview MP3 from the sound page (sfx/19_audit_missing only)",
+            },
+            "Internet Archive": {
+                "license": "Public domain",
+                "license_url": "http://creativecommons.org/licenses/publicdomain/",
+                "attribution": "not required (item licenseurl=publicdomain)",
+                "note": "Field recording by the item uploader (sfx/20_rework_2026 only)",
             },
         },
         "folders": {},

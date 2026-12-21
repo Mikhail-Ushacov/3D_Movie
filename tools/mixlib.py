@@ -63,6 +63,16 @@ def load(spec):
     return x
 
 
+def onset_time(x, frac=0.3, search=2.5):
+    """seconds from the start of `x` to its first sample above `frac` of the peak (searched in the first `search` s)"""
+    m = np.abs(x).max(axis=1)[: int(search * SR)]
+    if not len(m) or m.max() < 1e-7:
+        return 0.0
+    step = int(0.002 * SR)
+    e = m[: len(m) // step * step].reshape(-1, step).max(axis=1)
+    return float(np.argmax(e >= frac * e.max())) * step / SR
+
+
 def db(x):
     return 10.0 ** (x / 20.0)
 
@@ -390,7 +400,9 @@ class Mix:
     # ---------- one-shot / looped sfx
     def sfx_item(self, scene, spec, f, gain=0.0, pan=0.0, hp=None, lp=None, trim=None, ends=None, rate=1.0,
                  fi=0.004, fo=0.05, loop_to=None, sweep=None, duck=None, auto=None, norm="peak", delay=0.0,
-                 vary=0.0, xfade=1.0, reverse=False, center=None, verb=None):
+                 vary=0.0, xfade=1.0, reverse=False, center=None, verb=None, sync=False):
+        """sync=True (or a fraction 0.1-0.6): the first strong onset of the clip (after trim/rate) lands exactly on frame f
+        instead of the start of the file, so a hit with a lead-in (door, voice, tap) is in sync with the picture"""
         spec = self.pick(spec)
         x = load(spec)
         self.used.append(spec)
@@ -410,6 +422,8 @@ class Mix:
             t0 = gt(scene, ends) - len(x) / SR
         if center is not None:
             t0 = gt(scene, center) - len(x) / SR / 2.0
+        if sync:
+            t0 = gt(scene, f) + delay - onset_time(x, 0.3 if sync is True else float(sync))
         if hp or lp:
             x = filt(x, hp=hp, lp=lp)
         if norm == "rms":
