@@ -129,8 +129,9 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
         if not a.get('ball'):
             continue
         i0 = min(len(P) - 2, max(5, a['f0'] - f0))
-        lo_ = max(4, i0 - 8)
-        i0 = max(range(lo_, min(len(P) - 2, i0 + 5)), key=lambda i: Z[i])
+        if not a.get('exact'):
+            lo_ = max(4, i0 - 8)
+            i0 = max(range(lo_, min(len(P) - 2, i0 + 5)), key=lambda i: Z[i])
         a['f0'] = fr[i0]
         i1 = min(len(P) - 1, max(i0 + 2, a['f1'] - f0))
         dist = lambda i, j: math.hypot(P[j].x - P[i].x, P[j].y - P[i].y)
@@ -139,7 +140,16 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
         vz = (Z[i0] - Z[i0 - 3]) / 3.0
         T = float(i1 - i0)
         g = 2.0 * (z0 + vz * T - Z[i1]) / (T * T)
-        a['B'] = dict(i0=i0, i1=i1, z0=z0, vz=vz, g=g, vh=max(vh, 1e-5), rx0=-math.atan2(vz, max(vh, 1e-5)) * pitch_gain + extra_pitch, rx1=PIs[i1])
+        if a.get('apex') is not None:
+            # the arc is set by its apex height above the take-off point (not by the slope before it): solve the parabola
+            # z(T) = Z[i1] and peak = apex, with peak = vz^2 / (2g)
+            D = Z[i1] - z0
+            Hh = max(a['apex'], D + 0.01, 0.01)
+            g = 2.0 * ((2.0 * Hh - D) + 2.0 * math.sqrt(Hh * (Hh - D))) / (T * T)
+            vz = D / T + g * T / 2.0
+        ib0 = max(0, i0 - 3)
+        sb0 = (Z[i0] - Z[ib0]) / max(1e-4, dist(ib0, i0))
+        a['B'] = dict(rx_lip=-math.atan(sb0) * pitch_gain + extra_pitch, i0=i0, i1=i1, T=T, z0=z0, vz=vz, g=g, vh=max(vh, 1e-5), rx0=-math.atan2(vz, max(vh, 1e-5)) * pitch_gain + extra_pitch, rx1=PIs[i1])
         print("[ballistic] lip f%d -> land f%d: launch angle %.1f deg, climb %.4f/f, peak above lip %.3f, g=%.5f" % (
             a['f0'], a['f1'], math.degrees(math.atan2(vz, max(vh, 1e-5))), vz, vz * vz / (2 * max(g, 1e-6)), g))
     keys = list(range(0, len(fr), step))
@@ -176,9 +186,17 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
                 tau = float(f - a['f0'])
                 u = tau / float(max(1, a['f1'] - a['f0']))
                 zb = B['z0'] + B['vz'] * tau - 0.5 * B['g'] * tau * tau
-                zz = max(zz, zb + lift) if tau > 0 else zz
+                if a.get('apex') is not None:
+                    wz = _ballistic_blend(tau, B['T'])
+                    zz = max(zz, zz * (1.0 - wz) + (zb + lift) * wz)
+                else:
+                    zz = max(zz, zb + lift) if tau > 0 else zz
                 w_ = u * u * (3 - 2 * u)
                 rx = B['rx0'] * (1 - w_) + B['rx1'] * w_ + 0.0
+                if a.get('apex') is not None:
+                    wl = min(1.0, tau / 6.0)
+                    wl = wl * wl * (3 - 2 * wl)
+                    rx = B['rx_lip'] * (1 - wl) + rx * wl
                 e = ease(u, 'inout')
                 rx += 2 * math.pi * a.get('flip', 0.0) * e
                 rz += 2 * math.pi * a.get('spin', 0.0) * e
@@ -190,7 +208,7 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
             elif a.get('ball') and a['f1'] < f <= a['f1'] + 8 and '_rx_last' in a:
                 w = (f - a['f1']) / 8.0
                 w = w * w * (3 - 2 * w)
-                rx = a['_rx_last'] * (1 - w) + rx * w
+                rx += ((a['_rx_last'] - rx + math.pi) % (2 * math.pi) - math.pi) * (1 - w)
             elif a['f0'] <= f <= a['f1'] and a.get('hermite'):
                 H = a['H']
                 u = (f - a['f0']) / float(max(1, a['f1'] - a['f0']))
@@ -256,6 +274,13 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
         kf_obj(root, f1, scale=(sc0,) * 3)
         kf_obj(root, f1 + 1, scale=(0.0001,) * 3)
     return L
+
+
+def _ballistic_blend(tau, T, n=6):
+    """Weight of the ballistic arc: full from the take-off point (the rider leaves the lip, it does not sink with the falling
+    ground), eased out over the last n frames before landing so the touch-down meets the snow without a kink."""
+    s_ = lambda x: x * x * (3.0 - 2.0 * x)
+    return s_(max(0.0, min(1.0, (T - tau) / float(n))))
 
 
 def person_ride_pose(person, f0, f1, kind='ski', seed=0, step=6):
