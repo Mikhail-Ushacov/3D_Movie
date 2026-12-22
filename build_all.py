@@ -98,6 +98,11 @@ def build_entire_winter_film(only=None):
         except Exception as exc:
             print("[clip_tune]", repr(exc))
         try:
+            from core import fur_cull
+            fur_cull.cull_scene(sc_built)
+        except Exception as exc:
+            print("[fur_cull]", repr(exc))
+        try:
             from core import wf_state
             wf_state.store_events(sc_built, timing.EVENTS)
         except Exception as exc:

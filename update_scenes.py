@@ -151,6 +151,11 @@ if rebuild:
                 clip_tune.tune_scene(sc)
             except Exception as exc:
                 print("[clip_tune]", repr(exc))
+            try:
+                from core import fur_cull
+                fur_cull.cull_scene(sc)
+            except Exception as exc:
+                print("[fur_cull]", repr(exc))
             wf_state.store_events(sc, timing.EVENTS)
             lap(f"build {n}")
     bpy.data.scenes.remove(tmp)
