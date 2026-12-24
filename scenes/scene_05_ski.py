@@ -2,14 +2,14 @@
 
  1-945      closed gondola up the mountain (wind, big snow, towers, clouds)
  946-1300   summit: the heroes step out, wind and big flakes, the capybara takes a snowboard, the pigeon skis and poles
- 1300-2350  together down the upper slope (big turns)
- 2350-3300  they split at a fork: camera alternates between them (jumps, spin, moguls)
+ 1300-2400  together down the upper slope (big turns)
+ 2400-3410  they split at a fork: camera alternates between them (jumps, spin, moguls)
 
- 3300-3740  the two lines run side by side again (the merge at ~3740)
- 3740-4900  split: capybara (red piste) and pigeon (orange piste) take their own zig-zags, meet at the "arch": a big snow
+ 3410-3870  the two lines run side by side again (the merge at ~3850)
+ 3870-4600  split: capybara (red piste) and pigeon (orange piste) take their own zig-zags, meet at the "arch": a big snow
             trapezoid with a round groove - the pigeon rides through the groove, the capybara flips over it (slow motion)
- 4900-5330  both ride on to the end of the slope and pass the finish gate one after another
- 5330-6000  reunion at the foot, camera rises toward the village lights (dusk) -> scene 6
+ 4600-5220  both ride on to the end of the slope and pass the finish gate one after another
+ 5220-6000  reunion at the foot, camera rises toward the village lights (dusk) -> scene 6
 """
 import math
 import random
@@ -23,10 +23,12 @@ from core.compat import (
     kf_obj, kf_bone, kf_constraint, set_key_interp, flush_interp, set_child_of_bone, unwrap_yaw,
 )
 from core.materials import get_snow_material, get_mountain_material, get_wood_material, get_matte_material, get_emissive_material
+from core import animation
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop, pose_pigeon_ski
 from core.camera import add_shot
 from core.choreo import Actor
-from core.fx import create_falling_snow_system, hide_snow_in_boxes, add_camera_veil
+from core.soften import soften_rig
+from core.fx import create_falling_snow_system, retime_snow, hide_snow_in_boxes, add_camera_veil
 from core.terrain import GroundSampler, heightfield, fbm, snow_drift
 from core import timing
 from assets.heroes import attach_hat_to_pigeon, attach_poncho_to_capybara
@@ -1016,6 +1018,7 @@ def _frame_of_s(s_fn, s, lo, hi):
 
 
 def build_scene_05(hero_lib):
+    animation.set_smooth(True)
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
     world = build_sky_world("World_Summit_Sky", horizon_srgb=(0.66, 0.80, 0.97), zenith_srgb=(0.30, 0.55, 0.95), strength=1.0)
@@ -1058,7 +1061,7 @@ def build_scene_05(hero_lib):
     col_cams.objects.link(sun_obj)
     snow_objs = create_falling_snow_system(col_fx, "S05_Snow", seed=55, fall_speed=0.35, wind=(0.55, 0.05, 0.0), flake_radius=0.0032, density=0.9)
     # day -> dusk, so the cross-dissolve into the evening market (scene 6) is a smooth match instead of a day/night jump
-    F_DUSK0 = 4700
+    F_DUSK0 = 4500
     animate_world_dusk(world, F_DUSK0, last, (0.50, 0.28, 0.36), (0.04, 0.06, 0.20), brightness=0.55)
     set_key_interp('LINEAR')
     for f_, e_, c_ in ((F_DUSK0, 4.0, (1.0, 0.95, 0.88)), (last, 0.9, (0.55, 0.65, 1.0))):
@@ -1147,7 +1150,7 @@ def build_scene_05(hero_lib):
     P_OUT, C_OUT = 944, 962                      # the pigeon (west seat) steps out first, the capybara follows through the same side door
     for rig, sl, f_ in ((rig_pigeon, SEAT_P, P_OUT), (rig_capy, SEAT_C, C_OUT)):
         kf_constraint(rig, "RideCab", f_ - 1, 1.0)
-        kf_obj(rig, f_ - 1, loc=tuple(cab_world(F_STOP, *sl)), rot=(0, 0, math.pi))
+        kf_obj(rig, f_ - 1, loc=tuple(cab_world(first, *sl)), rot=(0, 0, math.pi))      # still carried by the cabin: its own offset (the world place here threw it away for one frame)
         kf_constraint(rig, "RideCab", f_, 0.0)
         kf_obj(rig, f_, loc=tuple(cab_world(F_STOP, *sl)), rot=(0, 0, math.pi))
     for f in range(first, P_OUT, 10):
@@ -1186,32 +1189,32 @@ def build_scene_05(hero_lib):
         door.z = zat(door.x, door.y) + 0.004
         if kind == "pigeon":
             pose_pigeon_seated(rig, f0, leg_angle=1.18, lean=0.06, tail_tuck=TAIL_TUCK)
-            pose_pigeon_seated(rig, f0 + 10, leg_angle=0.0, lean=0.0, tail_tuck=0.0)
-            key_pigeon_root_drop(rig, f0 + 10, 0.0)
+            pose_pigeon_seated(rig, f0 + 14, leg_angle=0.0, lean=0.0, tail_tuck=0.0)
+            key_pigeon_root_drop(rig, f0 + 14, 0.0)
             for b in ("leg.L", "leg.R", "foot.L", "foot.R", "pelvis", "wing_upper.L", "wing_upper.R"):
-                kf_bone(rig, b, f0 + 10, rot=(0.0, 0.0, 0.0))
+                kf_bone(rig, b, f0 + 14, rot=(0.0, 0.0, 0.0))
         else:
             pose_capybara_seated(rig, f0, lean=0.03)
             for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body"):
-                kf_bone(rig, b, f0 + 10, rot=(0.0, 0.0, 0.0))
-        for k in range(0, 11, 2):                                   # seat -> standing on the cabin floor, turning to the door
-            e = (k / 10.0) ** 2 * (3 - 2 * k / 10.0)
+                kf_bone(rig, b, f0 + 14, rot=(0.0, 0.0, 0.0))
+        for k in range(0, 17, 2):                                   # seat -> standing on the cabin floor, turning to the door
+            e = (k / 16.0) ** 2 * (3 - 2 * k / 16.0)
             pos = a.lerp(stand, e)
             pos.z += math.sin(math.pi * e) * 0.010
             kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, math.pi + 0.5 * math.pi * e))
-        for k in range(0, 7, 2):                                    # through the door, one small step down onto the deck
-            e = (k / 6.0) ** 2 * (3 - 2 * k / 6.0)
+        for k in range(0, 9, 2):                                    # through the door, one small step down onto the deck
+            e = (k / 8.0) ** 2 * (3 - 2 * k / 8.0)
             pos = stand.lerp(door, e)
-            kf_obj(rig, f0 + 10 + k, loc=tuple(pos), rot=(0, 0, 1.5 * math.pi))
+            kf_obj(rig, f0 + 16 + k, loc=tuple(pos), rot=(0, 0, 1.5 * math.pi))
         ACT[kind] = Actor(rig, kind, (door.x, door.y), 1.5 * math.pi, ground)
     top_deck_s = RACK[1] + 0.9
-    END_W["pigeon"] = walk_to(ACT["pigeon"], P_OUT + 17, [(top_p.x - 0.30, top_deck_s), SP["pigeon"]], start_yaw=1.5 * math.pi)
-    END_W["capy"] = walk_to(ACT["capy"], C_OUT + 17, [(top_p.x - 0.64, top_deck_s), SP["capy"]], start_yaw=1.5 * math.pi)
+    END_W["pigeon"] = walk_to(ACT["pigeon"], P_OUT + 25, [(top_p.x - 0.30, top_deck_s), SP["pigeon"]], start_yaw=1.5 * math.pi)
+    END_W["capy"] = walk_to(ACT["capy"], C_OUT + 25, [(top_p.x - 0.64, top_deck_s), SP["capy"]], start_yaw=1.5 * math.pi)
     PA, CA = ACT["pigeon"], ACT["capy"]
     print("[S05] walk to the rack ends", END_W)
     T_PK = max(END_W.values()) + 6
     gx, gy = gate
-    timing.add_event("steps", P_OUT + 17, dur=T_PK - P_OUT - 17)
+    timing.add_event("steps", P_OUT + 25, dur=T_PK - P_OUT - 25)
 
     # ---- the gear rack: the heroes take their gear, carry it to the start spot, put it down, step into it
     zr = zat(RACK[0], RACK[1])
@@ -1477,10 +1480,11 @@ def build_scene_05(hero_lib):
     GEAR_T = {"on": GEAR_ON, "take": dict(TAKE)}
 
     # ------------------------------------------------------------------ the descent
-    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2350, 3300, 5400
-    G_P, G_C = 5090, 5170                          # the pigeon, then the capybara ride through the finish gate
-    F_MC, F_MP = 3700, 3740                       # capybara / pigeon reach the junction: "the merge" (frame ~3740)
-    F_X, W_SLOW, VS = 4700, 80, 0.021             # the arch moment: centre frame, half-length of the slow motion, speed inside it (BU/frame)
+    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2400, 3410, 5220
+    G_P, G_C = 4910, 4990                          # the pigeon, then the capybara ride through the finish gate
+    F_MC, F_MP = 3830, 3870                       # capybara / pigeon reach the junction: "the merge"
+    # the run to the arch keeps the pace of the descent (it used to crawl there at half speed), only the jump itself is in slow motion (1/3)
+    F_X, W_SLOW, VS = 4480, 90, 0.016             # the arch moment: centre frame, half-length of the slow motion, speed inside it (BU/frame)
     path_c, cum_c = sample_path(pts_c, step=0.05)
     path_p, cum_p = sample_path(pts_p, step=0.05)
 
@@ -1505,11 +1509,13 @@ def build_scene_05(hero_lib):
     print(f"[S05] pigeon: T0 {sT0p:.1f} B-end {sRp:.1f} junction {sJp:.1f} arch {s_px:.1f} finish {s_gp:.1f} end {Lp:.1f}")
     cap_a = [(F_D0, 0.0), (F_T0, 0.0), (F_FORK, sT0c), (F_R, sRc), (F_MC, sJc), (F_X - W_SLOW, s_cx - VS * W_SLOW), (F_X + W_SLOW, s_cx + VS * W_SLOW),
              (G_C, s_gc), (F_END, Lc)]
-    pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, sT0p), (F_R - 110, sRp), (F_MP, sJp), (F_X - W_SLOW, s_px - VS * W_SLOW), (F_X + W_SLOW, s_px + VS * W_SLOW),
+    pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, sT0p), (F_R - 60, sRp), (F_MP, sJp), (F_X - W_SLOW, s_px - VS * W_SLOW), (F_X + W_SLOW, s_px + VS * W_SLOW),
              (G_P, s_gp), (F_END + 10, Lp)]
     print(f"[S05] speeds BU/frame: capy J->arch {(s_cx - VS * W_SLOW - sJc) / (F_X - W_SLOW - F_MC):.3f}, arch->gate {(s_gc - s_cx - VS * W_SLOW) / (G_C - F_X - W_SLOW):.3f}, "
           f"run-out {(Lc - s_gc) / (F_END - G_C):.3f}; pigeon J->arch {(s_px - VS * W_SLOW - sJp) / (F_X - W_SLOW - F_MP):.3f}, arch->gate {(s_gp - s_px - VS * W_SLOW) / (G_P - F_X - W_SLOW):.3f}, "
           f"run-out {(Lp - s_gp) / (F_END + 10 - G_P):.3f}")
+    # the camera / effect frames below were tuned on the first timing of the descent: tm() carries them over to the present one
+    tm = lambda f_: int(round(float(np.interp(f_, (1300, 1330, 2350, 2619, 2983, 3300, 3700), (1300, 1330, 2400, 2686, 3073, 3410, 3830)))))
     s_cap = anchors_fn(cap_a, smooth=24)
     s_pig = anchors_fn(pig_a, smooth=24)
     rp_c = RiderPath(pts_c, F_D0, F_END, s_fn=s_cap)
@@ -1536,7 +1542,7 @@ def build_scene_05(hero_lib):
             f0 = _frame_of_s(s_pig, base_p[nm] + sl, F_D0, F_END)
             pig_air.append({'f0': f0, 'f1': f0 + sp['frames'], 'h': sp['arc'], 'trick': trick, 'spin': 1.0 if trick == 'spin' else 0.0, 'ball': True, 'exact': True, 'apex': sp['arc'],
                             **({'rot': (0.16, 0.86)} if trick == 'spin' else {})})
-    # the arch (slow motion F_X +- 80): the capybara leaves the west lip (x = -1) and flies over the roof of the tunnel (landing at x = +1) in a full BACK flip
+    # the arch (slow motion F_X +- W_SLOW): the capybara leaves the west lip (x = -1) and flies over the roof of the tunnel (landing at x = +1) in a full BACK flip
     # that only runs in the middle of the flight; the pigeon takes off from the kicker inside the tunnel (lip 0.46 before the middle) and spins once
     # around its own axis, landing 0.49 behind the middle: both are in the air at the same time
     f_lip = _frame_of_s(s_cap, s_cx - ARCH['xr'] + 0.02, F_D0, F_END)
@@ -1584,6 +1590,17 @@ def build_scene_05(hero_lib):
     for f_, v_ in ((f_pg - 90, -0.15), (f_pg - 25, -0.15), (f_pg + 10, -0.75), (f_pg + 60, 0.1)):
         kf_bone(rig_pigeon, "head", f_, rot=(v_, 0.0, 0.0))
     timing.add_event("slowmo", F_X - W_SLOW, dur=2 * W_SLOW)
+    # the snow slows down with the riders (its own clock runs at 1/3 during the slow motion)
+    fs0_, fs1_ = F_X - W_SLOW, F_X + W_SLOW
+    clock, t_ = [(first, first / 24.0)], first / 24.0
+    prev_f = first
+    for f_ in list(range(fs0_ - 24, fs1_ + 25, 4)) + [last + 1]:
+        mid = 0.5 * (prev_f + f_)
+        k_ = min(1.0, max(0.0, min(mid - (fs0_ - 24), fs1_ + 24 - mid) / 48.0))
+        t_ += (f_ - prev_f) / 24.0 * (1.0 - 0.67 * k_)
+        clock.append((f_, t_))
+        prev_f = f_
+    retime_snow(snow_objs, clock)
 
     pc_end = Vector(poses_c[max(poses_c)][0])
     pp_end = Vector(poses_p[max(poses_p)][0])
@@ -1591,20 +1608,20 @@ def build_scene_05(hero_lib):
     yaw_c = poses_c[max(poses_c)][1][2]
     yaw_p = math.atan2(pc_end.x - pp_end.x, -(pc_end.y - pp_end.y))
     # no body part may sink into the snow or the kickers around the jumps (measured per frame; in flight the measured value is used as is)
-    for lo_, hi_ in ((2545, 2760), (2900, 3040), (4615, 4800)):
+    for lo_, hi_ in ((tm(2545), tm(2760)), (tm(2900), tm(3040)), (F_X - W_SLOW - 5, F_X + W_SLOW + 20)):
         _lift_into_surface(rig_capy, range(lo_, hi_ + 1), ground_r, ('Mountain', 'S5_Piste', 'S5_Kicker', 'S5_Tunnel_Kicker', 'S5_Arch'), cap_air)
         _lift_into_surface(rig_pigeon, range(lo_, hi_ + 1), ground_rp, ('Mountain', 'S5_Piste', 'S5_Kicker'), pig_air)
     # ---- ending: joy hops on the gear, gear off, carried to the village (no more endless hopping in place)
     SKI_DROP = -0.0187
-    F_J0, F_G, F_Gp, F_PK, F_W0, F_W1 = F_END + 14, F_END + 100, F_END + 132, F_END + 150, F_END + 190, last - 190
+    F_J0, F_G, F_Gp, F_PK, F_W0, F_W1 = F_END + 14, F_END + 120, F_END + 152, F_END + 176, F_END + 222, last - 262
     pose_capybara_seated(rig_capy, F_J0, lean=0.0, foot_tuck=0.0)
     for b_ in ("arm.L", "arm.R"):
         kf_bone(rig_capy, b_, F_J0, rot=(0.0, 0.0, 0.0))
     pose_pigeon_ski(rig_pigeon, F_J0, crouch=0.0, lean=0.0, push=0.0, spread=0.1)
     C2 = Actor(rig_capy, "capy", (pc_end.x, pc_end.y), yaw_c, ground)
-    P2 = Actor(rig_pigeon, "pigeon", (pp_end.x, pp_end.y), yaw_p, ground)
+    P2 = Actor(rig_pigeon, "pigeon", (pp_end.x, pp_end.y), poses_p[max(poses_p)][1][2], ground)
     C2.idle(F_J0, F_G - 1, yaw=yaw_c, happy_hop=True)
-    P2.idle(F_J0, F_Gp - 1, yaw=yaw_p, excited_flap=True)
+    P2.idle(F_J0, F_Gp - 1, yaw=yaw_p, turn_frames=26, excited_flap=True)
     for f_, v_ in ((F_J0, SKI_DROP), (F_Gp - 1, SKI_DROP), (F_Gp, 0.0)):         # still on the skis until they come off
         key_pigeon_root_drop(rig_pigeon, f_, v_)
     for b_ in ("arm.L", "arm.R"):
@@ -1634,7 +1651,7 @@ def build_scene_05(hero_lib):
     timing.add_event("gear_toss", F_Gp, dur=36)
     # pose reset (standing on the snow) and turning towards the village (-Y)
     C2.idle(F_G, F_PK, yaw=yaw_c)
-    P2.idle(F_Gp, F_PK, yaw=yaw_p, head_pitch=0.0)
+    P2.idle(F_Gp, F_PK, yaw=P2.yaw, head_pitch=0.0)
     for f_ in (F_G, F_PK):
         pose_capybara_seated(rig_capy, f_, lean=0.0, foot_tuck=0.0)
         kf_bone(rig_capy, "arm.L", f_, rot=(0.0, 0.0, 0.0))
@@ -1642,8 +1659,8 @@ def build_scene_05(hero_lib):
     for f_ in (F_Gp, F_PK):
         pose_pigeon_ski(rig_pigeon, f_, crouch=0.0, lean=0.0, push=0.0, spread=0.05, drop=0.0)
         key_pigeon_root_drop(rig_pigeon, f_, 0.0)
-    C2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
-    P2.idle(F_PK + 1, F_W0 - 1, yaw=0.0)
+    C2.idle(F_PK + 1, F_W0 - 1, yaw=0.0, turn_frames=30)
+    P2.idle(F_PK + 1, F_W0 - 1, yaw=0.0, turn_frames=30)
     VILLAGE = (0.0, -144.9 - VSH)
     for A_, vx in ((C2, 0.45), (P2, -0.45)):             # they finished side by side (capybara east): walk on without crossing
         pts_w = [(VILLAGE[0] + vx, VILLAGE[1])]
@@ -1936,41 +1953,43 @@ def build_scene_05(hero_lib):
     SIDE = (0.2, 1.4, 0.2, 36.0)
     FLIPV = (0.2, 2.0, 0.5, 32.0)
     # cuts between the heroes: chosen where both ride the same way (their headings agree), always out of / into the same reference framing
-    cut_nom = [(1655, 36), (1990, 36), (2330, 36), (3345, 20), (4298, 22)]
+    cut_nom = [(tm(1655), 36), (tm(1990), 36), (tm(2330), 30), (3480, 20), (4128, 12)]
     fA, fB, fC, fD, fG = [pick_cut(n_, w_) for n_, w_ in cut_nom]
-    fH0 = pick_cut(2608, 6)
+    fH0 = pick_cut(2680, 4)
     fB, fC = max(fB, fA + 200), max(fC, fB + 200)
-    follow('c', 1300, fA - 1, [(1300,) + R_, (1450, 1.3, 0.9, 0.6, 28.0), (fA - 1,) + R_], 61)
-    follow('p', fA, fB - 1, [(fA,) + R_, (1760,) + SIDE, (1880, 1.8, 1.1, 0.8, 28.0), (fB - 1,) + R_], 62)
-    follow('c', fB, fC - 1, [(fB,) + R_, (2100, 0.5, 0.9, 0.08, 26.0), (2230, 1.6, 1.5, 1.4, 26.0), (fC - 1,) + R_], 63)
+    follow('c', 1300, fA - 1, [(1300,) + R_, (tm(1450), 1.3, 0.9, 0.6, 28.0), (fA - 1,) + R_], 61)
+    follow('p', fA, fB - 1, [(fA,) + R_, (tm(1760),) + SIDE, (tm(1880), 1.8, 1.1, 0.8, 28.0), (fB - 1,) + R_], 62)
+    follow('c', fB, fC - 1, [(fB,) + R_, (tm(2100), 0.5, 0.9, 0.08, 26.0), (tm(2230), 1.6, 1.5, 1.4, 26.0), (fC - 1,) + R_], 63)
     # the pigeon's hop (2565) is seen from the side; the cut to the capybara happens inside the same side framing, before its spin (2614)
-    follow('p', fC, fH0 - 1, [(fC,) + R_, (2430, 1.0, 0.7, 0.15, 28.0), (2500,) + SIDE, (fH0 - 1,) + SIDE], 64)
-    follow('c', fH0, fD - 1, [(fH0,) + SIDE, (2680,) + SIDE, (2790, 1.4, 1.2, 0.9, 28.0), (2900, 1.0, 0.9, 0.3, 32.0), (2950,) + FLIPV, (3040,) + FLIPV,
-                               (3150, 1.6, 1.4, 1.2, 26.0), (3250, 0.8, 0.9, 0.15, 28.0), (fD - 1,) + R_], 65)       # spin 2614, flip 2974 from the side
-    follow('p', fD, 3650, [(fD,) + R_, (3440, 1.2, 0.8, 0.5, 28.0), (3540, 0.5, 1.1, 0.1, 26.0), (3650,) + R_], 74)
-    # the merge (~3740): the camera waits behind the junction and both riders flow into the frame together, heading away like in the shots around it
+    follow('p', fC, fH0 - 1, [(fC,) + R_, (tm(2430), 1.0, 0.7, 0.15, 28.0), (tm(2500),) + SIDE, (fH0 - 1,) + SIDE], 64)
+    follow('c', fH0, fD - 1, [(fH0,) + SIDE, (tm(2680),) + SIDE, (tm(2790), 1.4, 1.2, 0.9, 28.0), (tm(2900), 1.0, 0.9, 0.3, 32.0), (tm(2950),) + FLIPV, (tm(3040),) + FLIPV,
+                               (tm(3150), 1.6, 1.4, 1.2, 26.0), (tm(3250), 0.8, 0.9, 0.15, 28.0), (fD - 1,) + R_], 65)       # spin and flip from the side
+    M0, M1 = F_MC - 50, F_MP + 40                 # the merge shot
+    follow('p', fD, M0, [(fD,) + R_, (tm(3440), 1.2, 0.8, 0.5, 28.0), (tm(3540), 0.5, 1.1, 0.1, 26.0), (M0,) + R_], 74)
+    # the merge: the camera waits behind the junction and both riders flow into the frame together, heading away like in the shots around it
     jz = ground.z(J[0], J[1], default=0.0)
-    Dj = _heading(rp_c, 3700)
+    Dj = _heading(rp_c, F_MC)
     mq = Vector((J[0], J[1], 0)) - Dj * 3.2
     mz = max(jz + 0.9, ground.z(mq.x, mq.y, default=0.0) + 0.7)
     mq2 = Vector((J[0], J[1], 0)) - Dj * 2.6
-    shot("Merge", 3651, [(3651, (mq.x, mq.y, mz)), (3780, (mq2.x, mq2.y, max(jz + 0.8, ground.z(mq2.x, mq2.y, default=0.0) + 0.6)))],
-         [(3651, (J[0] + Dj.x * 0.3, J[1] + Dj.y * 0.3, jz + 0.15)), (3720, (J[0], J[1], jz + 0.12)), (3780, (J[0] + Dj.x * 1.5, J[1] + Dj.y * 1.5, jz + 0.1))],
+    shot("Merge", M0 + 1, [(M0 + 1, (mq.x, mq.y, mz)), (M1, (mq2.x, mq2.y, max(jz + 0.8, ground.z(mq2.x, mq2.y, default=0.0) + 0.6)))],
+         [(M0 + 1, (J[0] + Dj.x * 0.3, J[1] + Dj.y * 0.3, jz + 0.15)), (F_MC + 20, (J[0], J[1], jz + 0.12)), (M1, (J[0] + Dj.x * 1.5, J[1] + Dj.y * 1.5, jz + 0.1))],
          lens=30, fstop=5, shake=0.0015, seed=78, name="S05_Merge")
-    follow('p', 3781, fG - 1, [(3781,) + R_, (3900, 1.4, 1.0, 0.7, 28.0), (4100, 0.6, 1.2, 0.15, 26.0), (fG - 1,) + R_], 68)
-    follow('c', fG, 4520, [(fG,) + R_, (4400, 1.5, 1.4, 1.0, 26.0), (4520,) + R_], 69)
+    follow('p', M1 + 1, fG - 1, [(M1 + 1,) + R_, (3975, 1.4, 1.0, 0.7, 28.0), (4055, 0.9, 1.15, 0.3, 27.0), (fG - 1,) + R_], 68)
+    follow('c', fG, F_X - 161, [(fG,) + R_, (4225, 1.5, 1.4, 1.0, 26.0), (F_X - 161,) + R_], 69)
     # the arch (slow motion): the camera leaves the chase of the capybara and glides round to the front of the arch (no cut): the pigeon spins in the
     # tunnel while the capybara flips over its roof
     za = ground_p.z(0.0, YS, default=0.0)                        # the floor of the tunnel (= the pad plane), not the roof
-    f_a0, f_a1 = 4521, 4770
+    f_a0, f_a1 = F_X - 160, F_X + 80
+    f_a2, f_a3 = F_X - 110, F_X - 68
     c0, t0_ = follow_pt(rp_c, cap_air, f_a0, *REF[:3])
     pc_ = lambda f: rp_c.pos(f)
     pp_ = lambda f: rp_p.pos(f)
     zf = za + 0.95
     shot("Arch", f_a0,
-         [(f_a0, c0), (4570, (-5.4, YS - 4.4, za + 1.3)), (4620, (-3.2, YS - 4.0, za + 1.05)), (F_X, (-1.0, YS - 3.8, za + 1.0)), (f_a1, (0.9, YS - 3.6, za + 0.9))],
-         [(f_a0, t0_), (4570, (pc_(4570).x + 0.6, YS, za + 0.8)), (4620, (-1.0, YS, za + 0.85)), (F_X, (0.0, YS, za + 0.85)), (f_a1, (0.5, YS, za + 0.5))],
-         lens=30, fstop=6, shake=0.0008, seed=91, name="S05_Arch", lens_keys=[(f_a0, 30.0), (4620, 32.0), (F_X, 32.0), (f_a1, 32.0)])
+         [(f_a0, c0), (f_a2, (-5.4, YS - 4.4, za + 1.3)), (f_a3, (-3.2, YS - 4.0, za + 1.05)), (F_X, (-1.0, YS - 3.8, za + 1.0)), (f_a1, (0.9, YS - 3.6, za + 0.9))],
+         [(f_a0, t0_), (f_a2, (pc_(f_a2).x + 0.6, YS, za + 0.8)), (f_a3, (-1.0, YS, za + 0.85)), (F_X, (0.0, YS, za + 0.85)), (f_a1, (0.5, YS, za + 0.5))],
+         lens=30, fstop=6, shake=0.0008, seed=91, name="S05_Arch", lens_keys=[(f_a0, 30.0), (f_a3, 32.0), (F_X, 32.0), (f_a1, 32.0)])
     # after the arch the camera stays AHEAD of the pigeon (it rides towards it) until the finish camera takes over
     f_fin0 = G_P - 100
     q0, _ = follow_pt(rp_p, pig_air, f_a1 + 1, FRONT[0] - 1.4, -0.25, 0.25)
@@ -2076,4 +2095,6 @@ def build_scene_05(hero_lib):
     print(f"[S05] ascent pines moved to the right of the riders' lines: {len(moved)}; hidden: {len(hid)}")
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
+    for rig in (rig_pigeon, rig_capy):
+        soften_rig(rig, last)
     return scene

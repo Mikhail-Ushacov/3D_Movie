@@ -25,7 +25,9 @@ from core.animation import (
     animate_pigeon_idle, animate_capybara_idle, animate_pigeon_walk, animate_capybara_walk,
     pose_pigeon_seated, pose_capybara_seated,
 )
+from core import animation
 from core.camera import add_shot
+from core.soften import soften_rig
 from core.fx import create_falling_snow_system, create_steam_volume_box
 from core.trails import build_snow_track
 from core.terrain import GroundSampler, heightfield, fbm
@@ -366,6 +368,7 @@ def build_forest(col, ground, rng):
 
 
 def build_scene_03(hero_lib):
+    animation.set_smooth(True)
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
     world = build_sky_world("World_Winter_Sky_Match", horizon_srgb=(0.88, 0.94, 1.0),
@@ -472,8 +475,8 @@ def build_scene_03(hero_lib):
     rig_poncho, _ = hero_lib.spawn_poncho(scene, col_chars, "S03")
     attach_hat_to_pigeon(rig_hat, rig_pigeon, influence=1.0)
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
-    animate_pigeon_idle(rig_pigeon, first, 150, (0.10, 0.24, 0.0), math.pi, head_pitch=0.10, **G)
-    animate_capybara_idle(rig_capy, first, 150, (0.20, 0.16, 0.0), math.pi, head_pitch=0.10, **G)
+    animate_pigeon_idle(rig_pigeon, first, 150, (0.10, 0.24, 0.0), -math.pi, head_pitch=0.10, **G)
+    animate_capybara_idle(rig_capy, first, 150, (0.20, 0.16, 0.0), -math.pi, head_pitch=0.10, **G)
     def seat_lz(rig):
         return 0.025 if rig is rig_pigeon else 0.013
     def seat_world(i, f, lx, ly=-0.002, lz=0.013):
@@ -490,12 +493,12 @@ def build_scene_03(hero_lib):
     def _spot(f_hop, lx):
         w = seat_world(0, f_hop, lx, ly=-LY0)
         return (w.x, w.y, 0.0)
-    last_p = animate_pigeon_walk(rig_pigeon, 151, 252, [(0.10, 0.24, 0.0), _spot(L_P - HOP, SEAT_P)], **G)
-    last_c = animate_capybara_walk(rig_capy, 151, 252, [(0.20, 0.16, 0.0), _spot(L_C - HOP, SEAT_C)], **G)
+    last_p = animate_pigeon_walk(rig_pigeon, 151, 252, [(0.10, 0.24, 0.0), _spot(L_P - HOP, SEAT_P)], start_yaw=YAW_UP, **G)
+    last_c = animate_capybara_walk(rig_capy, 151, 252, [(0.20, 0.16, 0.0), _spot(L_C - HOP, SEAT_C)], start_yaw=YAW_UP, **G)
     for rig, lx, f_land, wlast in ((rig_capy, SEAT_C, L_C, last_c), (rig_pigeon, SEAT_P, L_P, last_p)):
         x0, y0, z0, _yaw = wlast
         f_hop = f_land - HOP
-        kf_obj(rig, 264, loc=(x0, y0, z0), rot=(0, 0, YAW_UP))
+        kf_obj(rig, 272, loc=(x0, y0, z0), rot=(0, 0, YAW_UP))      # turned to the chair's direction
         kf_obj(rig, f_hop, loc=(x0, y0, z0), rot=(0, 0, YAW_UP))
         zs = z0 - (chair_frame(0, f_hop)[0].z - CHAIR_DROP)
         for f in range(f_hop + 2, f_land + 1, 2):
@@ -646,4 +649,6 @@ def build_scene_03(hero_lib):
              [(2001, hp(2001)), (2200, hp(2200)), (2400, (0.2, 8.8, 3.2))], lens=30, fstop=6, seed=38, name="S03_08_TopArrival", **C)
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
+    for rig in (rig_pigeon, rig_capy):
+        soften_rig(rig, last)
     return scene

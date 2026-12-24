@@ -3,7 +3,7 @@
  1-250     out of the clouds (S3 ended in white) onto the summit plateau with the Christmas sled shop
  160-480   the heroes walk to the shop; ONLY THE PIGEON pulls a sled out of the rack and drags it to the start
  480-700   the capybara sits down, the pigeon holds the sled, pushes it, runs after it and hops on (no floating)
- 700-2230  the long run: serpentine track, berms, three kickers (hop / spin / big air), forest, village in the valley
+ 700-2050  the long run: serpentine track, berms, three kickers (hop / spin / big air), forest, village in the valley
  2230-2400 crash into the big snow bank at the bottom -> snow burst -> white -> scene 5
 """
 import math
@@ -19,9 +19,12 @@ from core.compat import (
 )
 from core.materials import get_snow_material, get_wood_material, get_matte_material, get_emissive_material
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
+from core import animation
+from core.animation import turn_in_place
 from core.camera import add_shot, _hermite_eval
 from core.continuity import (CAB_CLOSE_CAM, CAB_CLOSE_TGT, CAB_CLOSE_LENS, CAB_CLOSE_FSTOP, CAB_VEIL_RGB, CAB_WIDE_CAM, CAB_CRUISE, CAB_CLIMB_H)
 from core.choreo import Actor
+from core.soften import soften_rig, clear_bone_keys
 from core.fx import create_falling_snow_system, create_steam_volume_box, create_snow_spray, hide_snow_in_boxes, add_camera_veil
 from core.trails import build_snow_track
 from core.terrain import GroundSampler, heightfield, fbm, snow_drift
@@ -578,6 +581,7 @@ def build_gondola_line(col, ground, loop):
 
 
 def build_scene_04(hero_lib):
+    animation.set_smooth(True)
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
     world = build_sky_world("World_Alpine_Crisp", horizon_srgb=(0.86, 0.93, 1.0), zenith_srgb=(0.66, 0.82, 1.0), strength=1.3)
@@ -625,11 +629,14 @@ def build_scene_04(hero_lib):
     for i, r in enumerate(rack):
         if i != 2:
             pass
-    F_PUSH0, F_PUSH1, F_RUN_END = 600, 690, 2230
+    F_PUSH0, F_PUSH1, F_RUN_END = 600, 690, 2050
     VP = 0.010                                              # push speed, BU / frame
     drop = lambda sf: TOP_Z - float(_profile_z(float(_at(_PATH, _CUM, sf * TRACK_L)[0].y)))
     kick_boost = lambda sf: 1.0 + 0.45 * sum(math.exp(-((sf * TRACK_L - (sk_ - 2.2)) / 1.9) ** 2) for sk_ in KICK_S)
-    v_rel = lambda sf: kick_boost(sf) * (0.55 + 1.0 * math.sqrt(max(0.0, drop(sf)) / 6.0)) * (1.0 if sf < 0.90 else 0.06 + 0.94 * ((1.0 - sf) / 0.10) ** 1.2)
+    # steady braking (constant deceleration) over the last 9 % of the track: the sled keeps its pace almost to the end and
+    # stops within a few seconds instead of crawling there for 15
+    brake = lambda sf: 1.0 if sf < 0.91 else max(0.12, math.sqrt((1.0 - sf) / 0.09))
+    v_rel = lambda sf: kick_boost(sf) * (0.55 + 1.0 * math.sqrt(max(0.0, drop(sf)) / 6.0)) * brake(sf)
     s_fn = make_speed_fn(F_PUSH0, F_RUN_END, TRACK_L, v_rel, push=(F_PUSH1, VP))
     run = RiderPath(TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn)
     airs = []
@@ -651,13 +658,13 @@ def build_scene_04(hero_lib):
     rig_poncho, _ = hero_lib.spawn_poncho(scene, col_chars, "S04")
     attach_hat_to_pigeon(rig_hat, rig_pigeon, influence=1.0)
     attach_poncho_to_capybara(rig_poncho, rig_capy, influence=1.0)
-    P = Actor(rig_pigeon, "pigeon", (0.2, 1.4), math.pi * 0.8, ground)
+    P = Actor(rig_pigeon, "pigeon", (0.2, 1.4), -math.pi * 1.2, ground)
     C = Actor(rig_capy, "capy", (1.3, 2.4), math.pi * 0.8, ground)
     P.idle(first, 150)
     C.idle(first, 150)
     GRAB = (rack_pos.x + 0.17, rack_pos.y)
-    P.walk(151, 318, [GRAB])
-    P.idle(319, 325, yaw=-math.pi / 2)
+    P.walk(151, 298, [GRAB])
+    P.idle(299, 319, yaw=-math.pi / 2, turn_frames=17)
     C.walk(171, 300, [(0.65, 0.55)])
     C.idle(301, 404, yaw=C.face((-1.1, 0.5)))
     timing.add_event("steps", 151, dur=140)
@@ -671,7 +678,7 @@ def build_scene_04(hero_lib):
     for f in range(f_a - 8, f_b + 1, 2):
         u = (f - f_a) / float(f_b - f_a)
         px = GRAB[0] + 0.27 * sm_(u)
-        ph = (f - f_a) * 0.85
+        ph = (f - f_a) * 0.48
         kf_obj(rig_pigeon, f, loc=(px, GRAB[1], zat(px, GRAB[1])), rot=(0.0, 0.0, -math.pi / 2))
         if f >= f_a:
             kf_bone(rig_pigeon, "leg.L", f, rot=(0.35 * math.sin(ph), 0.0, 0.0))
@@ -700,6 +707,7 @@ def build_scene_04(hero_lib):
     P.yaw = last_p[3]
     for f in range(F1 + 6, F_PUSH0 - 8, 6):
         kf_obj(rig_pigeon, f, loc=(0.0, -0.49, zat(0.0, -0.49)), rot=(0.0, 0.0, 0.0))
+    clear_bone_keys(rig_pigeon, ("wing_upper.L", "wing_upper.R"), f_a - 26, F_PUSH1 - 4)     # (the walk swings the wings too)
     for f in range(f_a - 26, F_PUSH1 - 4, 6):
         k_ = sm_((f - (f_a - 26)) / 26.0) * sm_((F_PUSH1 - 4 - f) / 24.0)
         sw = 0.02 * math.sin(f * 0.09) * k_
@@ -789,7 +797,7 @@ def build_scene_04(hero_lib):
         kf_bone(rig_capy, "arm.L", T1 + dt, rot=(-0.22, 0.0, 0.0))
         kf_bone(rig_capy, "arm.R", T1 + dt, rot=(-0.22, 0.0, 0.0))
     # --- ride: the sled follows the path from F_PUSH0 on ---
-    animate_rider(sled, ground, TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn, step=3, carve=0.30, air=airs, hide_outside=False, poses=poses, clear=sled_low, roll_pts=((-0.045, -0.064, 0.0), (0.045, -0.064, 0.0)))
+    animate_rider(sled, ground, TRACK, F_PUSH0, F_RUN_END, s_fn=s_fn, step=3, carve=0.30, air=airs, hide_outside=False, poses=poses, clear=sled_low, roll_pts=((-0.045, -0.064, 0.0), (0.045, -0.064, 0.0)), soft=2.2)
     build_snow_track(col_fx, "S04_Track", poses, ground, [-0.045, 0.045], F_PUSH0, F_RUN_END, timing.total())
     create_snow_spray(col_fx, "S04_Sled_Spray", poses, ground, F_PUSH0, F_RUN_END, [(-0.045, 0.10, 0.0), (0.045, 0.10, 0.0)], timing.total(), persist=True)
     create_snow_spray(col_fx, "S04_Drag_Spray", poses, ground, F_PUSH0, F_PUSH1 + 20, [(-0.045, 0.10, 0.0), (0.045, 0.10, 0.0)], timing.total(), persist=True, crawl=7.0)
@@ -829,10 +837,10 @@ def build_scene_04(hero_lib):
         pp_, yw_ = push_pos(f)
         dist_ += (pp_ - prev_).length
         prev_ = pp_
-        ph = dist_ / 0.045 * math.pi
+        ph = dist_ / 0.066 * math.pi
         env = min(1.0, (f - F_PUSH0) / 8.0)
         lift_ = 0.0135 + 0.003 * env
-        kf_obj(rig_pigeon, f, loc=(pp_.x, pp_.y, zat(pp_.x, pp_.y) + lift_ + abs(math.sin(ph)) * 0.0035 * env), rot=(0.0, math.sin(ph) * 0.06 * env, yw_))
+        kf_obj(rig_pigeon, f, loc=(pp_.x, pp_.y, zat(pp_.x, pp_.y) + lift_ + math.sin(ph) ** 2 * 0.0035 * env), rot=(0.0, math.sin(ph) * 0.06 * env, yw_))
         kf_bone(rig_pigeon, "leg.L", f, rot=(math.sin(ph) * 0.40 * env, 0.0, 0.0))
         kf_bone(rig_pigeon, "leg.R", f, rot=(-math.sin(ph) * 0.40 * env, 0.0, 0.0))
         kf_bone(rig_pigeon, "foot.L", f, rot=(-math.sin(ph) * 0.22 * env, 0.0, 0.0))
@@ -925,10 +933,11 @@ def build_scene_04(hero_lib):
 
     # ------------------------------------------------------------------ NEW ENDING: park the sled, walk to the gondola, ride up
     E0 = F_RUN_END
+    W_ = 70                                  # the walk to the station takes that much longer than it used to (calm steps)
     zs = lambda x, y: ground.z(x, y, default=0.0)
     M_end = Matrix.LocRotScale(Vector(pz(E0)[0]), Euler(pz(E0)[1], 'XYZ'), None)
     sled_end = Vector(pz(E0)[0])
-    for f in range(E0 + 3, E0 + 100, 6):                           # the sled stays where it stopped (until the pigeon pushes it at E0+100)
+    for f in range(E0 + 3, E0 + 124, 6):                           # the sled stays where it stopped (until the pigeon pushes it at FP0)
         kf_obj(sled, f, loc=tuple(sled_end), rot=tuple(pz(E0)[1]))
     def world_of(f_att, local):
         Ma = Matrix.LocRotScale(Vector(pz(f_att)[0]), Euler(pz(f_att)[1], 'XYZ'), None)
@@ -993,7 +1002,7 @@ def build_scene_04(hero_lib):
     C.pos = (cap_land.x, cap_land.y, cap_land.z)
     P.yaw = ep.z
     C.yaw = ec.z
-    P.idle(E0 + 71, E0 + 90, yaw=P.face((sled_end.x, sled_end.y)), head_pitch=0.10)
+    P.idle(E0 + 71, E0 + 80, head_pitch=0.10)
     C.idle(E0 + 51, E0 + 100, yaw=C.face((sled_end.x, sled_end.y)), head_pitch=0.10)
     # rack next to the gondola station
     RACK = Vector((0.55, -41.9, 0.0))
@@ -1012,7 +1021,7 @@ def build_scene_04(hero_lib):
     L_push = dirv.length
     dirv.normalize()
     yaw_sled = math.atan2(dirv.x, -dirv.y)
-    FP0, FP1 = E0 + 100, E0 + 215
+    FP0, FP1 = E0 + 124, E0 + 250
     run_pts = [Vector(v.co) for v in sled.data.vertices if v.co.z < 0.03]
     def _slide(f_):
         u_ = (f_ - FP0) / float(FP1 - FP0)
@@ -1053,16 +1062,17 @@ def build_scene_04(hero_lib):
         kf_obj(sled, f, loc=(q.x, q.y, sit_z(q.x, q.y, (pitch_k, 0, yaw_of[f]), zs)), rot=(pitch_k, 0, yaw_of[f]))
     behind = lambda e_: sled_end + dirv * (L_push * e_) - dirv * 0.27
     pp = [behind(k / 6.0) for k in range(0, 7)]
-    P.walk(E0 + 91, E0 + 100, [(pp[0].x, pp[0].y)], step_frames=2)
+    pb_ = pp[0] - dirv * 0.10                                  # round the back of the sled, then up to the handle
+    P.walk(E0 + 81, FP0 - 1, [(pb_.x, pb_.y), (pp[0].x, pp[0].y)])
     P.walk(FP0, FP1, [(q.x, q.y) for q in pp[1:]], step_frames=2)
     kf_obj(sled, FP1 + 3, loc=(PARK.x, PARK.y, zs(PARK.x, PARK.y)), rot=(0, 0, 0))
     for f in range(FP1 + 36, last + 1, 40):
         kf_obj(sled, f, loc=(PARK.x, PARK.y, zs(PARK.x, PARK.y)), rot=(0, 0, 0))
     # the heroes walk over to the lower gondola station
     DOOR_X = STAT.x - 0.17
-    C.walk(E0 + 105, E0 + 270, [(1.2, -40.6), (DOOR_X - 0.20, STAT.y - 0.02)], step_frames=2)
-    P.walk(FP1 + 3, FP1 + 90, [(1.4, -41.2), (DOOR_X - 0.26, STAT.y + 0.05)], step_frames=2)
-    timing.add_event("steps", E0 + 105, dur=170)
+    C.walk(E0 + 105, E0 + 270 + W_, [(1.2, -40.6), (DOOR_X - 0.20, STAT.y - 0.02)], step_frames=2)
+    P.walk(FP1 + 3, E0 + 305 + W_, [(1.4, -41.2), (DOOR_X - 0.26, STAT.y + 0.05)], step_frames=2)
+    timing.add_event("steps", E0 + 105, dur=170 + W_)
     # station + cabin
     CH_X, CH_SC = STAT.x + 1.9, 1.5
     fp_ = [zs(CH_X + dx_, STAT.y + dy_) for dx_ in (-0.52, 0.0, 0.52) for dy_ in (-0.83, -0.42, 0.0, 0.42, 0.83)]
@@ -1074,8 +1084,9 @@ def build_scene_04(hero_lib):
     # is one of them (red): it brakes round the bull wheel, stands in the station while the heroes board and then rejoins the traffic.
     cab = build_gondola_cabin(col_chars, "S04_Cabin", (0.80, 0.10, 0.10), tight=True, doorway=True)      # the very same cabin as in scene 5 (match close-up)
     V = CAB_CRUISE                                  # = the cabin speed of scene 5 (0.9 BU/s), measured along the 3-D cable like there
-    T_DEP = E0 + 410
-    T_DEC0, T_STOP = E0 + 130, E0 + 250             # the hero cabin brakes from T_DEC0 and stands from T_STOP to T_DEP (the doors open at E0 + 262)
+    V_T = 0.7 * V                                   # the traffic (all cabins, the wheels, the hero cabin until it brakes) runs 30 % slower
+    T_DEP = E0 + 410 + W_
+    T_DEC0, T_STOP = E0 + 130 + W_, E0 + 250 + W_   # the hero cabin brakes from T_DEC0 and stands from T_STOP to T_DEP (the doors open at D_OPEN0)
     LOOP = CableLoop(lift_cable, DOWN_DX, n_samples=900)
     N_CAB = 14
     GAP_BEHIND = 14.0                               # the cabin behind the hero cabin keeps this distance: the hero cabin loses ~9 BU while it stands
@@ -1083,9 +1094,9 @@ def build_scene_04(hero_lib):
 
     def v_hero(f):
         if f < T_DEC0:
-            return V
+            return V_T
         if f < T_STOP:
-            return V * 0.5 * (1.0 + math.cos(math.pi * (f - T_DEC0) / float(T_STOP - T_DEC0)))
+            return V_T * 0.5 * (1.0 + math.cos(math.pi * (f - T_DEC0) / float(T_STOP - T_DEC0)))
         if f < T_DEP:
             return 0.0
         if f < T_DEP + 50:
@@ -1098,7 +1109,7 @@ def build_scene_04(hero_lib):
     d_stat = LOOP.cum[int(i_)] + (LOOP.cum[int(i_) + 1] - LOOP.cum[int(i_)]) * (i_ - int(i_))     # distance (3-D, along the loop) of the station
     hero_d = lambda f: d_stat + Dh[max(0, min(len(Dh) - 1, int(round(f))))] - Dh[T_STOP]
     d_free0 = hero_d(T_DEC0)
-    free_d = lambda f: d_free0 + V * (f - T_DEC0)           # the traffic (never brakes); the hero cabin is level with it until T_DEC0
+    free_d = lambda f: d_free0 + V_T * (f - T_DEC0)           # the traffic (never brakes); the hero cabin is level with it until T_DEC0
 
     def cab_yaw(dd):
         a_, b_ = LOOP.pose(dd - 0.03)[0], LOOP.pose(dd + 0.03)[0]
@@ -1148,8 +1159,8 @@ def build_scene_04(hero_lib):
     hide_snow_in_boxes(snow_objs, cabs)                 # closed cabins: no snow flies in through the glass / roof
     w_bot, w_top = build_gondola_line(col_env, ground, LOOP)
     for w_ in (w_bot, w_top):                           # the wheels turn with the cable (the traffic never stops, only the hero cabin does)
-        spin_wheel(w_, sorted(set(list(range(first, last + 1, 4)) + [last])), lambda f_: V * f_, LOOP.R)
-    D_OPEN0, D_CLOSE0 = E0 + 262, E0 + 372
+        spin_wheel(w_, sorted(set(list(range(first, last + 1, 4)) + [last])), lambda f_: V_T * f_, LOOP.R)
+    D_OPEN0, D_CLOSE0 = E0 + 262 + W_, E0 + 372 + W_
     animate_gondola_doors(cab, [(first, 0.0), (D_OPEN0, 0.0), (D_OPEN0 + 24, 1.0), (D_CLOSE0, 1.0), (D_CLOSE0 + 28, 0.0), (last, 0.0)])
     timing.add_event("gondola", D_OPEN0, dur=D_CLOSE0 - D_OPEN0 + 200)
     timing.add_event("sled_stop", E0, dur=60)
@@ -1166,13 +1177,14 @@ def build_scene_04(hero_lib):
         a = Vector(Actor_.pos)
         a.z = zs(a.x, a.y)
         yx = Actor_.face((STAT.x - 0.17, STAT.y))
+        ya = unwrap_yaw(yx, Actor_.yaw)             # start from the heading the hero has while waiting
         zf = STAT.z
         W_out = Vector((STAT.x - 0.26, STAT.y + 0.005, zf))
         W_door = Vector((STAT.x - 0.17, STAT.y + 0.005, zf + arc + 0.012))
         W_in = Vector((STAT.x - 0.07, STAT.y + 0.03, zf + 0.012))
         seat = Vector((STAT.x + sl[0], STAT.y + sl[1], zf + sl[2]))
         P_up = Vector((STAT.x + sl[0], STAT.y + 0.06, zf + sl[2] + 0.02))
-        knots = [(0.00, a, yx), (0.28, W_out, yx), (0.50, W_door, yx), (0.66, W_in, yx), (0.80, P_up, math.pi), (1.00, seat, math.pi)]
+        knots = [(0.00, a, ya), (0.28, W_out, yx), (0.50, W_door, yx), (0.66, W_in, yx), (0.80, P_up, math.pi), (1.00, seat, math.pi)]
         sm = lambda x_: x_ * x_ * (3 - 2 * x_)
         for k in range(0, f1 - f0 + 1, 2):
             u = k / float(f1 - f0)
@@ -1181,13 +1193,14 @@ def build_scene_04(hero_lib):
                     t_ = (u - u0) / (u1 - u0)
                     break
             q = p0.lerp(p1, sm(t_) if u1 <= 0.5 else t_)
-            yaw = y0 + (y1 - y0) * (sm(t_) if y1 != y0 else 0.0)
+            sc_ = lambda v_: sm(max(0.0, min(1.0, v_)))
+            yaw = ya + (yx - ya) * sc_(u / 0.30) + (math.pi - yx) * sc_((u - 0.50) / 0.50)      # one long turn on to the seat
             kf_obj(rig, f0 + k, loc=tuple(q), rot=(0, 0, yaw))
             if kind == 'p':
                 kf_bone(rig, "tail_base", f0 + k, rot=(TAIL_UP * sm(min(1.0, u / 0.8)), 0.0, 0.0))
-    C.idle(E0 + 271, FB_C - 1, yaw=C.face((STAT.x, STAT.y)), head_pitch=0.0)
+    C.idle(E0 + 271 + W_, FB_C - 1, yaw=C.face((STAT.x, STAT.y)), head_pitch=0.0)
     board(rig_capy, C, SEAT_C, FB_C, FB_C + 34, 0.0, 'c')
-    P.idle(FP1 + 91, FB_P - 1, yaw=P.face((STAT.x, STAT.y)), head_pitch=0.0)
+    P.idle(E0 + 306 + W_, FB_P - 1, yaw=P.face((STAT.x, STAT.y)), head_pitch=0.0)
     board(rig_pigeon, P, SEAT_P, FB_P, FB_P + 34, 0.0, 'p')
     pose_capybara_seated(rig_capy, FB_C + 30, lean=0.03)
     pose_pigeon_seated(rig_pigeon, FB_P + 30, leg_angle=1.18, lean=0.06)
@@ -1327,18 +1340,19 @@ def build_scene_04(hero_lib):
              [(f_, rel(f_, -1.0, 0.0, 0.05)) for f_ in list(range(S09, S10 - 1, 20)) + [S10 - 1]], lens=22, fstop=8, seed=49, name="S04_09_OverShoulder", **K)
     add_shot(scene, col_cams, "10_BigAir", S10, dense([(S10, 1.9, 1.0, 0.60), (a3['f0'] + 8, 1.3, 0.2, 0.90), (S11 - 1, -1.3, 1.4, 0.55)], 24), aim(S10, S11 - 1, 0.09, 12, 14),
              lens=45, fstop=5, seed=50, name="S04_10_BigAir", **K)
-    bank_cam = dense([(S11, 1.2, 1.0, 0.25), (1990, 1.4, 0.9, 0.32), (2110, 1.5, 0.9, 0.35), (2170, 0.6, 1.1, 0.32)], 20)
+    bk = lambda u_: int(round(S11 + (F_RUN_END - S11) * u_))
+    bank_cam = dense([(S11, 1.2, 1.0, 0.25), (bk(0.53), 1.4, 0.9, 0.32), (bk(0.765), 1.5, 0.9, 0.35), (bk(0.88), 0.6, 1.1, 0.32)], 20)
     fin_bank = (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25))
     bank_cam.append((F_RUN_END, fin_bank))
     bank_cam.append((E0 + 60, fin_bank))
     bank_aim = aim(S11, F_RUN_END, 0.06, 20, 30) + [(E0 + 60, (sled_end.x, sled_end.y, gz(sled_end.x, sled_end.y, 0.06)))]
     add_shot(scene, col_cams, "11_Bank", S11, bank_cam, bank_aim, lens=30, fstop=6, seed=51, name="S04_11_Bank", **K)
-    add_shot(scene, col_cams, "12_Unload", E0 + 61, [(E0 + 61, (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25))), (E0 + 200, (sled_end.x + 0.5, sled_end.y + 1.1, gz(sled_end.x + 0.5, sled_end.y + 1.1, 0.24)))],
-             [(f_, (lambda q: (q.x, q.y, gz(q.x, q.y, 0.06)))(fc_xy(sled, f_).lerp(fc_xy(rig_pigeon, f_), 0.35))) for f_ in (E0 + 61, E0 + 100, E0 + 140, E0 + 180, E0 + 200)], lens=32, fstop=5, seed=52, name="S04_12_Unload", **K)
-    add_shot(scene, col_cams, "13_ToStation", E0 + 201, [(E0 + 201, (0.6, -39.0, gz(0.6, -39.0, 0.35))), (E0 + 330, (1.0, -39.6, gz(1.0, -39.6, 0.30)))],
-             [(E0 + 201, (1.0, -41.0, gz(1.0, -41.0, 0.06))), (E0 + 330, (STAT.x - 0.5, STAT.y, gz(STAT.x - 0.5, STAT.y, 0.08)))], lens=28, fstop=6, seed=53, name="S04_13_ToStation", **K)
-    cam14_ = add_shot(scene, col_cams, "14_Doors", E0 + 331, [(E0 + 331, (STAT.x - 1.1, STAT.y - 0.55, gz(STAT.x - 1.1, STAT.y - 0.55, 0.20))), (T_DEP - 10, (STAT.x - 0.95, STAT.y - 0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18)))],
-             [(E0 + 331, (STAT.x - 0.15, STAT.y, STAT.z + 0.10)), (T_DEP - 10, (STAT.x - 0.1, STAT.y, STAT.z + 0.10))], lens=30, fstop=5, seed=54, name="S04_14_Doors", **K)
+    add_shot(scene, col_cams, "12_Unload", E0 + 61, [(E0 + 61, (sled_end.x - 0.9, sled_end.y + 0.6, gz(sled_end.x - 0.9, sled_end.y + 0.6, 0.25))), (E0 + 224, (sled_end.x + 0.5, sled_end.y + 1.1, gz(sled_end.x + 0.5, sled_end.y + 1.1, 0.24)))],
+             [(f_, (lambda q: (q.x, q.y, gz(q.x, q.y, 0.06)))(fc_xy(sled, f_).lerp(fc_xy(rig_pigeon, f_), 0.35))) for f_ in (E0 + 61, E0 + 85, E0 + 124, E0 + 165, E0 + 200, E0 + 224)], lens=32, fstop=5, seed=52, name="S04_12_Unload", **K)
+    add_shot(scene, col_cams, "13_ToStation", E0 + 225, [(E0 + 225, (0.6, -39.0, gz(0.6, -39.0, 0.35))), (E0 + 330 + W_, (1.0, -39.6, gz(1.0, -39.6, 0.30)))],
+             [(E0 + 225, (1.0, -41.0, gz(1.0, -41.0, 0.06))), (E0 + 330 + W_, (STAT.x - 0.5, STAT.y, gz(STAT.x - 0.5, STAT.y, 0.08)))], lens=28, fstop=6, seed=53, name="S04_13_ToStation", **K)
+    cam14_ = add_shot(scene, col_cams, "14_Doors", E0 + 331 + W_, [(E0 + 331 + W_, (STAT.x - 1.1, STAT.y - 0.55, gz(STAT.x - 1.1, STAT.y - 0.55, 0.20))), (T_DEP - 10, (STAT.x - 0.95, STAT.y - 0.35, gz(STAT.x - 0.95, STAT.y - 0.35, 0.18)))],
+             [(E0 + 331 + W_, (STAT.x - 0.15, STAT.y, STAT.z + 0.10)), (T_DEP - 10, (STAT.x - 0.1, STAT.y, STAT.z + 0.10))], lens=30, fstop=5, seed=54, name="S04_14_Doors", **K)
     def cab_pt(f, dx=0.0, dy=0.0, dz=0.14):
         """point in the cabin's own frame (x right, y towards the front wall, z up) -> world"""
         q, yw = cab_state(f)
@@ -1378,4 +1392,6 @@ def build_scene_04(hero_lib):
     cam15_.data["wf_near"] = 0.012                    # ends 5.6 cm from the (animated) cabin wall: the automatic near clip (static meshes only) would cut it away
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
+    for rig in (rig_pigeon, rig_capy):
+        soften_rig(rig, last)
     return scene

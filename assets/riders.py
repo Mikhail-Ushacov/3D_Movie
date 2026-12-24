@@ -76,7 +76,9 @@ def _smooth(vals, k):
 
 def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.45, pitch_gain=1.0, step=2,
                   air=None, hide_outside=True, extra_pitch=0.0, sit_tilt=0.0, s_fn=None, poses=None, yaw_off=0.0, anchors=None,
-                  smooth=7, air_dense=False, clear=None, roll_pts=None):
+                  smooth=7, air_dense=False, clear=None, roll_pts=None, soft=0.0):
+    """soft > 0: the keyed rotation is low-passed (sigma in frames) and the roll is held over the lip of a jump, where one runner
+    is already past the edge and the measured ground under it is meaningless (the sled twitched by 10-30 degrees there)."""
     set_key_interp('BEZIER')
     path, cum = sample_path(pts)
     L = cum[-1]
@@ -164,6 +166,7 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
         keys = sorted(ks)
     if air_dense:
         keys = sorted(set(keys) | {i for i, f_ in enumerate(fr) if any(a['f0'] - 2 <= f_ <= a['f1'] + 2 for a in air)})
+    rows, ry_hold = [], 0.0
     for i in keys:
         f = fr[i]
         p = P[i]
@@ -244,7 +247,8 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
                 ry += 2 * math.pi * a.get('roll', 0.0) * e
                 if a.get('pitch'):
                     rx += a['pitch'] * math.sin(math.pi * u)
-        if roll_pts and not any(a['f0'] <= f <= a['f1'] for a in air):
+        near_lip = soft > 0 and any(a['f0'] - 7 <= f < a['f0'] for a in air)
+        if roll_pts and not near_lip and not any(a['f0'] <= f <= a['f1'] for a in air):
             for _ in range(2):
                 R = Euler((rx, ry, rz), 'XYZ').to_matrix()
                 wl, wr = R @ Vector(roll_pts[0]), R @ Vector(roll_pts[1])
@@ -256,6 +260,31 @@ def animate_rider(root, ground, pts, f0, f1, ease_mode='lin', lift=0.0, carve=0.
                 if abs(diff) > 0.03:
                     break
                 ry -= diff / 0.09
+        if soft > 0:
+            fly = next((a for a in air if a['f0'] <= f <= a['f1']), None)
+            if near_lip:
+                ry = ry_hold
+            elif fly is not None:
+                wr_ = min(1.0, (f - fly['f0']) / 14.0)
+                ry = ry_hold + (ry - ry_hold) * wr_ * wr_ * (3 - 2 * wr_)
+            else:
+                ry_hold = ry
+        rows.append([f, p, zz, rx, ry, rz])
+    if soft > 0:
+        fs = [r[0] for r in rows]
+        cols = [[r[k] for r in rows] for k in (3, 4, 5)]
+        n = len(rows)
+        for i in range(n):
+            a_, b_ = i, i
+            while a_ > 0 and fs[i] - fs[a_ - 1] <= 3 * soft:
+                a_ -= 1
+            while b_ < n - 1 and fs[b_ + 1] - fs[i] <= 3 * soft:
+                b_ += 1
+            # (weight = gaussian * the span of frames a key stands for: the keys are denser around the jumps)
+            ws = [math.exp(-0.5 * ((fs[j] - fs[i]) / soft) ** 2) * (fs[min(n - 1, j + 1)] - fs[max(0, j - 1)]) for j in range(a_, b_ + 1)]
+            for k in range(3):
+                rows[i][3 + k] = sum(w * cols[k][j] for w, j in zip(ws, range(a_, b_ + 1))) / sum(ws)
+    for f, p, zz, rx, ry, rz in rows:
         if clear:
             R = Euler((rx, ry, rz), 'XYZ').to_matrix()
             need = 0.0

@@ -2,6 +2,7 @@
 so scenes can chain  idle -> walk -> turn -> idle  without bookkeeping."""
 import math
 from .compat import kf_obj, set_key_interp
+from . import animation
 from .animation import (animate_pigeon_walk, animate_capybara_walk, animate_pigeon_idle, animate_capybara_idle)
 
 
@@ -34,9 +35,11 @@ class Actor:
             self.yaw = yaw
         self._idle_fn()(self.rig, f0, f1, self.pos, self.yaw, ground=self.g, **kw)
 
-    def walk(self, f0, f1, pts, step_frames=2):
+    def walk(self, f0, f1, pts, step_frames=2, **kw):
         fn = animate_pigeon_walk if self.kind == "pigeon" else animate_capybara_walk
-        last = fn(self.rig, f0, f1, [self.pos] + [(p[0], p[1], 0.0) for p in pts], ground=self.g, step_frames=step_frames)
+        if animation.SMOOTH:
+            kw.setdefault("start_yaw", self.yaw)
+        last = fn(self.rig, f0, f1, [self.pos] + [(p[0], p[1], 0.0) for p in pts], ground=self.g, step_frames=step_frames, **kw)
         self.pos = (last[0], last[1], 0.0)
         self.yaw = last[3]
         return last

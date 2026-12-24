@@ -197,6 +197,30 @@ def create_falling_snow_system(
     return created
 
 
+def retime_snow(snow_objs, keys):
+    """Let the falling snow follow its own clock: keys = [(frame, seconds)], linear in between (slow motion: a flatter stretch)."""
+    from .compat import _fcurves_of
+    for o in snow_objs:
+        for m in o.modifiers:
+            ng = getattr(m, "node_group", None)
+            if ng is None:
+                continue
+            clocks = [n for n in ng.nodes if n.bl_idname == 'GeometryNodeInputSceneTime']
+            if not clocks:
+                continue
+            val = ng.nodes.new('ShaderNodeValue')
+            val.name = val.label = "Snow_Clock"
+            for n in clocks:
+                for l in [l for l in ng.links if l.from_node == n and l.from_socket.name == 'Seconds']:
+                    ng.links.new(val.outputs[0], l.to_socket)
+            for f, sec in keys:
+                val.outputs[0].default_value = float(sec)
+                val.outputs[0].keyframe_insert("default_value", frame=int(f))
+            for fc in _fcurves_of(ng):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'LINEAR'
+
+
 def add_camera_veil(collection, cam, name, rgb_lin, alpha_keys, dist=0.04, size=0.3):
     """A flat emissive sheet parented to a camera, `dist` in front of the lens (nearer than any surface the shot goes up to).  alpha_keys =
     [(frame, 0..1)] (linear).  It lets two shots that end / start on the same solid colour (a close-up of a wall lit differently in two

@@ -25,6 +25,73 @@ class WalkPath:
         return _hermite_eval(self.keys, max(0.0, min(self.length, s)))
 
 
+# Soft gait (scenes 3-6 switch it on with set_smooth(True)).  The old gait tied the step length to the speed only, which
+# gave a full leg cycle in 4-5 frames: aliased legs, a rattling head and snapping turns.
+SMOOTH = False
+CYCLE_MIN = 13.0          # frames of one full cycle (two steps) at cruise speed, never faster
+
+
+def set_smooth(on=True):
+    global SMOOTH
+    SMOOTH = bool(on)
+
+
+def _hop(phase):
+    """0..1 body lift, two per cycle; soft landing in the smooth gait instead of the cusp of |sin|."""
+    s = math.sin(phase)
+    return s * s if SMOOTH else abs(s)
+
+
+def _gauss(vals, sigma):
+    r = int(3 * sigma + 0.5)
+    w = [math.exp(-0.5 * (k / sigma) ** 2) for k in range(-r, r + 1)]
+    tot, n = sum(w), len(vals)
+    return [sum(w[k + r] * vals[max(0, min(n - 1, i + k))] for k in range(-r, r + 1)) / tot for i in range(n)]
+
+
+def _walk_smooth(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, start_yaw=None, z_fn=None):
+    """Every frame keyed, steady cadence, soft start / stop, the body swings round into the walking direction."""
+    set_key_interp('BEZIER')
+    path = WalkPath(waypoints)
+    f0, f1 = int(f_start), int(f_end)
+    dur = max(1, f1 - f0)
+    a = min(0.45, 22.0 / dur)
+    cruise = path.length / (dur * (1.0 - a))
+    stride = max(stride_len, cruise * CYCLE_MIN)
+    # whole number of half cycles: the walk ends with both feet under the body
+    stride = path.length / (max(1, round(path.length / stride * 2.0)) / 2.0) if path.length > 1e-6 else stride
+    S = []
+    for f in range(f0, f1 + 1):
+        frac, env = _trapezoid((f - f0) / dur, a)
+        S.append((frac * path.length, _smooth(env)))
+    yaws, prev = [], start_yaw
+    for s, _ in S:
+        lo, hi = path.at(max(0.0, s - 0.015)), path.at(min(path.length, s + 0.025))
+        d = hi - lo
+        yaw = yaw_for_neg_y(d.x, d.y) if d.length > 1e-6 else (prev or 0.0)
+        if prev is not None:
+            yaw += 2.0 * math.pi * round((prev - yaw) / (2.0 * math.pi))
+        yaws.append(yaw)
+        prev = yaw
+    yaws = _gauss(yaws, 5.0)
+    if start_yaw is not None:
+        n_turn = min(dur * 0.8, 12.0 + 14.0 * abs(yaws[0] - start_yaw))
+        yaws = [start_yaw + (y - start_yaw) * _smooth(i / n_turn) for i, y in enumerate(yaws)]
+    zs = []
+    for s, _ in S:
+        p = path.at(s)
+        zs.append(z_fn(p.x, p.y) if z_fn is not None else
+                  (ground.z(p.x, p.y, default=p.z) + ground_off) if ground is not None else p.z)
+    if z_fn is None and ground is not None:
+        zs = _gauss(zs, 1.5)
+    last = None
+    for i, (s, env) in enumerate(S):
+        p = path.at(s)
+        pose_fn(rig, f0 + i, p.x, p.y, zs[i], yaws[i], (s / stride) * 2.0 * math.pi, env)
+        last = (p.x, p.y, zs[i], yaws[i])
+    return last
+
+
 def _trapezoid(t, a=0.16):
     """position fraction & normalised speed for accelerate / cruise / brake profile."""
     a = min(0.49, a)
@@ -37,7 +104,9 @@ def _trapezoid(t, a=0.16):
     return vmax * (t - a / 2), 1.0
 
 
-def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, step=2, start_yaw=None):
+def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, step=2, start_yaw=None, z_fn=None):
+    if SMOOTH:
+        return _walk_smooth(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_fn, start_yaw, z_fn)
     set_key_interp('BEZIER')
     path = WalkPath(waypoints)
     dur = max(1, f_end - f_start)
@@ -73,10 +142,12 @@ def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_f
 
 
 def animate_pigeon_walk(rig, f_start, f_end, waypoints, step_freq=1.8, stride_scale=1.0,
-                        step_frames=2, ground=None, ground_off=0.0, stride_len=0.045, start_yaw=None):
+                        step_frames=2, ground=None, ground_off=0.0, stride_len=0.045, start_yaw=None, head_fn=None, z_fn=None):
+    """head_fn(frame) -> head yaw: glances are part of the walk (separate head keys would fight with the walk's own)."""
     def pose(rig, f, x, y, z, yaw, phase, env):
-        hop = abs(math.sin(phase)) * 0.0035 * env
+        hop = _hop(phase) * 0.0035 * env
         waddle = math.sin(phase) * 0.06 * env
+        hy = head_fn(f) if head_fn else 0.0
         kf_obj(rig, f, loc=(x, y, z + hop), rot=(0.0, waddle, yaw))
         la = 0.40 * stride_scale * env
         kf_bone(rig, "leg.L", f, rot=(math.sin(phase) * la, 0.0, 0.0))
@@ -84,14 +155,22 @@ def animate_pigeon_walk(rig, f_start, f_end, waypoints, step_freq=1.8, stride_sc
         kf_bone(rig, "foot.L", f, rot=(-math.sin(phase) * 0.22 * env, 0.0, 0.0))
         kf_bone(rig, "foot.R", f, rot=(math.sin(phase) * 0.22 * env, 0.0, 0.0))
         # pigeon head "pecks" forward/back with each step
-        kf_bone(rig, "head", f, rot=(0.05 + 0.13 * math.sin(phase + 1.2) * env, 0.0, 0.0))
+        if SMOOTH:
+            kf_bone(rig, "head", f, rot=(0.05 * env + 0.09 * math.sin(phase + 1.2) * env, 0.0, hy))
+            kf_bone(rig, "neck", f, rot=(0.05 * math.sin(phase + 0.6) * env, 0.0, 0.0))
+            w = (0.06 + 0.05 * math.sin(phase)) * env
+            kf_bone(rig, "wing_upper.L", f, rot=(0.0, -w, 0.0))
+            kf_bone(rig, "wing_upper.R", f, rot=(0.0, w, 0.0))
+            kf_bone(rig, "tail_base", f, rot=(0.05 * math.sin(phase + 0.4) * env, 0.0, 0.0))
+            return
+        kf_bone(rig, "head", f, rot=(0.05 + 0.13 * math.sin(phase + 1.2) * env, 0.0, hy))
         kf_bone(rig, "neck", f, rot=(0.06 * math.sin(phase + 0.6) * env, 0.0, 0.0))
         kf_bone(rig, "wing_upper.L", f, rot=(0.0, -0.06 * env - 0.05 * math.sin(phase), 0.0))
         kf_bone(rig, "wing_upper.R", f, rot=(0.0, 0.06 * env + 0.05 * math.sin(phase), 0.0))
         kf_bone(rig, "tail_base", f, rot=(0.07 * math.sin(phase * 2.0) * env, 0.0, 0.0))
 
     key_pigeon_root_drop(rig, f_start, 0.0)
-    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw)
+    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw, z_fn)
     key_pigeon_root_drop(rig, f_end, 0.0)
     _settle_pigeon(rig, f_end + 1, last)
     return last
@@ -105,21 +184,28 @@ def _settle_pigeon(rig, f, last):
 
 
 def animate_capybara_walk(rig, f_start, f_end, waypoints, step_freq=2.5, step_frames=2,
-                          ground=None, ground_off=0.0, stride_len=0.034, start_yaw=None):
+                          ground=None, ground_off=0.0, stride_len=0.034, start_yaw=None, head_fn=None, z_fn=None):
     def pose(rig, f, x, y, z, yaw, phase, env):
-        hop = abs(math.sin(phase)) * 0.0022 * env
+        hop = _hop(phase) * 0.0022 * env
+        hy = head_fn(f) if head_fn else 0.0
         roll = math.sin(phase) * 0.07 * env
         kf_obj(rig, f, loc=(x, y, z + hop), rot=(0.0, roll, yaw))
         kf_bone(rig, "foot.L", f, rot=(math.sin(phase) * 0.32 * env, 0.0, 0.0))
         kf_bone(rig, "foot.R", f, rot=(-math.sin(phase) * 0.32 * env, 0.0, 0.0))
         kf_bone(rig, "arm.L", f, rot=(-math.sin(phase) * 0.26 * env, 0.0, 0.0))
         kf_bone(rig, "arm.R", f, rot=(math.sin(phase) * 0.26 * env, 0.0, 0.0))
+        if SMOOTH:
+            kf_bone(rig, "body", f, rot=(0.025 * math.sin(phase + 0.5) * env, 0.0, 0.0))
+            kf_bone(rig, "head", f, rot=(0.045 * math.sin(phase + 1.3) * env, 0.0, hy))
+            kf_bone(rig, "ear.L", f, rot=(0.0, 0.12 * math.sin(phase + 0.8) * env, 0.0))
+            kf_bone(rig, "ear.R", f, rot=(0.0, -0.12 * math.sin(phase + 0.8) * env, 0.0))
+            return
         kf_bone(rig, "body", f, rot=(0.03 * math.sin(phase * 2.0) * env, 0.0, 0.0))
-        kf_bone(rig, "head", f, rot=(0.05 * math.sin(phase * 2.0 + 0.8) * env, 0.0, 0.0))
+        kf_bone(rig, "head", f, rot=(0.05 * math.sin(phase * 2.0 + 0.8) * env, 0.0, hy))
         kf_bone(rig, "ear.L", f, rot=(0.0, 0.14 * math.sin(phase * 2.0) * env, 0.0))
         kf_bone(rig, "ear.R", f, rot=(0.0, -0.14 * math.sin(phase * 2.0) * env, 0.0))
 
-    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw)
+    last = _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose, step_frames, start_yaw, z_fn)
     x, y, z, yaw = last
     kf_obj(rig, f_end + 1, loc=(x, y, z), rot=(0.0, 0.0, yaw))
     for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body", "head", "ear.L", "ear.R"):
@@ -147,7 +233,7 @@ def animate_pigeon_idle(rig, f_start, f_end, base_loc, base_yaw, head_pitch=0.0,
         t = (f - f_start) / max(1, f_end - f_start)
         sec = (f - f_start) / 24.0
         env = min(1.0, t * 6.0) * min(1.0, (1.0 - t) * 6.0)
-        hop = (abs(math.sin(sec * 5.2)) * 0.004 * env) if excited_flap else 0.0
+        hop = (_hop(sec * 5.2) * 0.004 * env) if excited_flap else 0.0
         kf_obj(rig, f, loc=(base_loc[0], base_loc[1], z0 + hop), rot=(0.0, 0.0, base_yaw))
         kf_bone(rig, "chest", f, rot=(0.03 * math.sin(sec * 2.2), 0.0, 0.0))
         # looks around in little darts (smooth sum of two waves)
@@ -171,7 +257,7 @@ def animate_capybara_idle(rig, f_start, f_end, base_loc, base_yaw, head_pitch=0.
         t = (f - f_start) / max(1, f_end - f_start)
         sec = (f - f_start) / 24.0
         env = min(1.0, t * 6.0) * min(1.0, (1.0 - t) * 6.0)
-        hop = (abs(math.sin(sec * 6.2)) * 0.003 * env) if happy_hop else 0.0
+        hop = (_hop(sec * 6.2) * 0.003 * env) if happy_hop else 0.0
         kf_obj(rig, f, loc=(base_loc[0], base_loc[1], z0 + hop), rot=(0.0, 0.0, base_yaw))
         breath = 1.0 + 0.012 * math.sin(sec * 2.2 * math.pi * 0.5)
         kf_bone(rig, "body", f, rot=(0.03 * math.sin(sec * 2.5), 0.0, 0.0), scale=(1.0, 1.0, breath))
@@ -310,7 +396,7 @@ def animate_board_walk(rig, kind, f0, a, entry, pre_seat, seat, yaw0, yaw_door, 
             u = k / float(t_walk)
             ph = u * math.pi * 2.0 * max(1.0, t_walk / 12.0)
             pos = lerp3(entry, pre_seat, u)
-            pose(f + k, (pos[0], pos[1], pos[2] + abs(math.sin(ph)) * 0.0025), yd,
+            pose(f + k, (pos[0], pos[1], pos[2] + _hop(ph) * 0.0025), yd,
                  lift_l=max(0.0, math.sin(ph)) * 0.45, lift_r=max(0.0, -math.sin(ph)) * 0.45, lean=0.05)
         f += t_walk
     # 4. step up on to the seat, turning to face forward on the way

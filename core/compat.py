@@ -567,12 +567,14 @@ def set_child_of_bone(
 # remember the wanted interpolation for every non-Bezier key and apply it to the F-curves
 # in flush_interp() (called at the end of every scene build).
 _cur_interp = 'BEZIER'
+_leaked = False            # True: the mode was only left behind by kf_constraint(), nobody asked for it
 _interp_records = []
 
 
 def set_key_interp(mode='BEZIER'):
-    global _cur_interp
+    global _cur_interp, _leaked
     _cur_interp = mode
+    _leaked = False
     try:
         bpy.context.preferences.edit.keyframe_new_interpolation_type = mode
     except Exception:
@@ -693,22 +695,26 @@ def kf_bone(rig, bone_name, frame, loc=None, rot=None, scale=None, interp=None):
         pb.rotation_mode = 'XYZ'
     f = timing.T(frame)
     base = f'pose.bones["{bone_name}"].'
+    # the CONSTANT of a constraint switch must not turn the poses keyed after it into steps (jerky heads / ears)
+    rec = (lambda *a: None) if _leaked else _rec
     if loc is not None:
         pb.location = loc
         pb.keyframe_insert(data_path="location", frame=f)
-        _rec(rig, base + "location", f)
+        rec(rig, base + "location", f)
     if rot is not None:
         pb.rotation_euler = rot
         pb.keyframe_insert(data_path="rotation_euler", frame=f)
-        _rec(rig, base + "rotation_euler", f)
+        rec(rig, base + "rotation_euler", f)
     if scale is not None:
         pb.scale = scale
         pb.keyframe_insert(data_path="scale", frame=f)
-        _rec(rig, base + "scale", f)
+        rec(rig, base + "scale", f)
 
 
 def kf_constraint(obj, con_name, frame, influence, interp='CONSTANT'):
+    global _leaked
     set_key_interp(interp)
+    _leaked = interp == 'CONSTANT'
     con = obj.constraints[con_name]
     con.influence = float(influence)
     f = timing.T(frame)

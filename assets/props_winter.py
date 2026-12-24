@@ -47,19 +47,6 @@ def _gumdrop(bm, p, r, mat, sq=0.75):
             f.material_index = mat
 
 
-def _candy_cane(bm, base, h, r, mat_a, mat_b, segs=6, hook_dir=1.0):
-    """Straight pole with spiral red/white bands and a hook on top."""
-    n = 8
-    for k in range(n):
-        _limb(bm, (base[0], base[1], base[2] + h * k / n), (base[0], base[1], base[2] + h * (k + 1) / n), r, r, mat_a if k % 2 == 0 else mat_b, segs=segs)
-    top = (base[0], base[1], base[2] + h)
-    hook = [(top[0] + hook_dir * r * 4 * math.sin(a), top[1], top[2] + r * 4 * (1 - math.cos(a))) for a in (0.3, 0.9, 1.5, 2.1, 2.7)]
-    prev = top
-    for k, p in enumerate(hook):
-        _limb(bm, prev, p, r, r, mat_a if k % 2 == 0 else mat_b, segs=segs)
-        prev = p
-
-
 def get_candy_cane_material():
     """Hard-candy cane: smooth glossy white sugar with a spiral red band and thin red pinstripes (driven by the tube's UVs:
     u = angle around the tube, v = length along it in metres)."""
@@ -106,9 +93,10 @@ def get_candy_cane_material():
     return _cached("Mat_Candy_Cane_Spiral", _build)
 
 
-def _candy_cane_smooth(bm, base, h, r, mat, hook_dir=1.0, hook_r=None, arc_deg=195.0, ns=14, seg_len=0.0015):
+def _candy_cane_smooth(bm, base, h, r, mat, hook_dir=1.0, hook_r=None, arc_deg=195.0, ns=14, seg_len=0.0015, uv_scale=1.0):
     """One continuous smooth tube: straight shaft of height h, then a round J-hook (centre-line radius hook_r, arc_deg) curling
-    towards +x*hook_dir, tip pointing down - like a real candy cane.  UVs: u = angle round the tube (0..1), v = length (m)."""
+    towards +x*hook_dir, tip pointing down - like a real candy cane.  UVs: u = angle round the tube (0..1), v = length (m)
+    * uv_scale (big canes: 0.0016 / r keeps the stripe pattern of the mug cane)."""
     hook_r = hook_r if hook_r is not None else 3.4 * r
     uvl = bm.loops.layers.uv.verify() if hasattr(bm.loops.layers.uv, "verify") else bm.loops.layers.uv.new("UVMap")
     path = []                                   # (x, z) along the centre line, plus tangent
@@ -132,12 +120,13 @@ def _candy_cane_smooth(bm, base, h, r, mat, hook_dir=1.0, hook_r=None, arc_deg=1
             ph = 2 * math.pi * k / ns
             c, s_ = math.cos(ph) * r, math.sin(ph) * r
             ring.append(bm.verts.new((base[0] + hook_dir * (x + c * nx), base[1] + s_, base[2] + z + c * nz)))
-        rings.append(ring); vlen.append(acc)
+        rings.append(ring); vlen.append(acc * uv_scale)
     for i in range(len(rings) - 1):
         for k in range(ns):
             k2 = (k + 1) % ns
             f = bm.faces.new((rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k]))
             f.material_index = mat
+            f.smooth = True
             for lp, (u, v) in zip(f.loops, ((k / ns, vlen[i]), ((k + 1) / ns, vlen[i]), ((k + 1) / ns, vlen[i + 1]), (k / ns, vlen[i + 1]))):
                 lp[uvl].uv = (u, v)
     # rounded end caps
@@ -159,7 +148,7 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
     rng = random.Random(seed)
     bm = bmesh.new()
     # materials: 0 biscuit, 1 icing white, 2 red candy, 3 green candy, 4 window glow, 5 chocolate, 6 roof tile A, 7 roof tile B,
-    #            8 yellow candy, 9 blue candy, 10 snow
+    #            8 yellow candy, 9 blue candy, 10 snow, 11 candy cane
     W, D, H = 0.46, 0.36, 0.20
     _box_to_bm(bm, (0, 0, H / 2), (W, D, H), 0)
     _box_to_bm(bm, (0, 0, 0.012), (W + 0.04, D + 0.04, 0.024), 1)                              # icing base
@@ -230,7 +219,8 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
             _limb(bm, (sx * W / 2, sy * D / 2, 0.02), (sx * W / 2, sy * D / 2, H), 0.006, 0.006, 1, segs=6)
     # candy-cane corner posts + peppermint discs on the gable
     for sx in (-1, 1):
-        _candy_cane(bm, (sx * (W / 2 + 0.03), fy - 0.03, 0.0), 0.15, 0.0065, 2, 1)
+        _candy_cane_smooth(bm, (sx * (W / 2 + 0.03), fy - 0.03, 0.0), 0.15, 0.0065, 11, hook_dir=-sx, ns=16,
+                           seg_len=0.005, uv_scale=0.0016 / 0.0065)
     for cz, cx in ((H + 0.075, 0.0), (H + 0.03, -0.09), (H + 0.03, 0.09)):
         ret = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=14, radius1=0.020, radius2=0.020, depth=0.006)
         for v in ret["verts"]:
@@ -253,7 +243,8 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
                 f.material_index = col_i
     for k in range(9):
         x = -0.31 + k * 0.077
-        _candy_cane(bm, (x, -0.31, 0.0), 0.05, 0.0035, 2, 1, segs=5)
+        _candy_cane_smooth(bm, (x, -0.31, 0.0), 0.05, 0.0035, 11, hook_dir=1.0 if k < 4 else -1.0, ns=12,
+                           seg_len=0.0035, uv_scale=0.0016 / 0.0035)
     # sugar-snow drifts around the foundation
     for k in range(10):
         a = 2 * math.pi * k / 10
@@ -268,7 +259,8 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
             get_matte_material("Mat_Candy_Pink", (0.95, 0.45, 0.62), rough=0.28, coat=0.5),
             get_matte_material("Mat_Candy_Yellow", (0.98, 0.82, 0.18), rough=0.28, coat=0.5),
             get_matte_material("Mat_Candy_Blue", (0.20, 0.45, 0.92), rough=0.28, coat=0.5),
-            get_snow_material()]
+            get_snow_material(),
+            get_candy_cane_material()]
     obj = _finish(col, bm, name, mats, loc=loc, rot=rot_z, scale=scale, smooth=False)
     add_point_glow(col, name + "_Glow", (loc[0], loc[1] - 0.20 * scale, loc[2] + 0.12 * scale), 0.9 * scale, (1.0, 0.7, 0.35), 0.03)
     return obj
@@ -645,7 +637,7 @@ def build_market_stall(col, name, loc, rot_z=0.0, scale=1.0, kind="sweets", seed
         yg = -D / 2 + 0.03
         if kind == "sweets":
             if k in (1, 5):
-                _candy_cane(bm, (x, yg, GZ), 0.02, 0.0035, 4, 3)
+                _candy_cane_smooth(bm, (x, yg, GZ), 0.022, 0.0024, 15, ns=10, seg_len=0.003, uv_scale=0.0016 / 0.0024)
             else:
                 _gumdrop(bm, (x, yg, GZ + 0.011 * 0.8), 0.011, (3, 5, 6, 8, 4)[k % 5], 0.8)
         elif kind == "wine":
@@ -702,7 +694,8 @@ def build_market_stall(col, name, loc, rot_z=0.0, scale=1.0, kind="sweets", seed
             get_matte_material("Mat_Stall_Gold", (0.85, 0.62, 0.18), rough=0.3, metallic=0.9),
             get_matte_material("Mat_Stall_Kraft", (0.62, 0.42, 0.22), rough=0.8),
             get_matte_material("Mat_Stall_Amber", (0.80, 0.42, 0.10), rough=0.2, coat=0.5),
-            get_matte_material(f"Mat_Stall_Sign_{si}", SIGN[si], rough=0.6)]
+            get_matte_material(f"Mat_Stall_Sign_{si}", SIGN[si], rough=0.6),
+            get_candy_cane_material()]
     obj = _finish(col, bm, name, mats, loc=loc, rot=rot_z, scale=scale)
     return obj
 

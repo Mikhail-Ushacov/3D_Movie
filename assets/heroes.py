@@ -779,7 +779,7 @@ def _paint_knit_texture(name, base_srgb, dark_srgb, light_srgb, n_cols, n_rows, 
     return img_col, img_disp
 
 
-def _create_yarn_material(name, img_col, img_disp, bump_strength=0.35, sheen_w=0.90, sss_w=0.06, sheen_tint=(0.95, 0.92, 0.88)):
+def _create_yarn_material(name, img_col, img_disp, bump_strength=0.35, sheen_w=0.0, sss_w=0.0, sheen_tint=(0.95, 0.92, 0.88)):
     mat = bpy.data.materials.new(name)
     nt = get_mat_tree(mat)
     nodes, links = nt.nodes, nt.links
@@ -799,8 +799,8 @@ def _create_yarn_material(name, img_col, img_disp, bump_strength=0.35, sheen_w=0
     bump.inputs['Distance'].default_value = 0.0020
 
     set_bsdf(bsdf, 'Roughness', 0.92)
-    set_bsdf(bsdf, 'Specular IOR Level', 0.14)
-    set_bsdf(bsdf, 'Sheen Weight', sheen_w)
+    set_bsdf(bsdf, 'Specular IOR Level', 0.08)
+    set_bsdf(bsdf, 'Sheen Weight', sheen_w)       # 0: sheen makes the wool glow next to a lamp
     set_bsdf(bsdf, 'Sheen Roughness', 0.58)
     set_bsdf(bsdf, 'Sheen Tint', srgb_to_linear(sheen_tint))
     set_bsdf(bsdf, 'Subsurface Weight', sss_w)
@@ -836,16 +836,15 @@ def _create_pompom_wool_material():
     ramp.color_ramp.elements[1].position = 0.78
     ramp.color_ramp.elements[1].color = srgb_to_linear((0.55, 0.485, 0.435))
 
-    bump.inputs['Strength'].default_value = 0.25
-    bump.inputs['Distance'].default_value = 0.0015
+    bump.inputs['Strength'].default_value = 0.55
+    bump.inputs['Distance'].default_value = 0.0020
 
     set_bsdf(bsdf, 'Roughness', 0.94)
-    set_bsdf(bsdf, 'Specular IOR Level', 0.12)
-    set_bsdf(bsdf, 'Sheen Weight', 0.92)
+    set_bsdf(bsdf, 'Specular IOR Level', 0.08)
+    set_bsdf(bsdf, 'Sheen Weight', 0.0)
     set_bsdf(bsdf, 'Sheen Roughness', 0.62)
     set_bsdf(bsdf, 'Sheen Tint', srgb_to_linear((0.94, 0.89, 0.84)))
-    set_bsdf(bsdf, 'Subsurface Weight', 0.10)
-    set_bsdf(bsdf, 'Subsurface Scale', 0.003)
+    set_bsdf(bsdf, 'Subsurface Weight', 0.0)
 
     links.new(tc.outputs['Object'], noise.inputs['Vector'])
     links.new(noise.outputs['Fac'], ramp.inputs['Fac'])
@@ -1550,8 +1549,10 @@ class HeroAssetLibrary:
                 lp[uv_layer].uv = (0.5, 0.5)
 
         def pom_fn(ud, _orig):
-            r_p = 0.0128
-            pos = Vector((ud.x * r_p, ud.y * r_p, 0.0615 + ud.z * r_p * 0.96))
+            # wool ball: slightly lumpy (this is the whole pompom now, it used to be the core under a fuzz of particles)
+            lump = 1.0 + 0.035 * math.sin(9.0 * ud.x + 1.3) * math.sin(8.0 * ud.y + 0.4) * math.sin(10.0 * ud.z + 2.1)
+            r_p = 0.0175 * lump
+            pos = Vector((ud.x * r_p, ud.y * r_p, 0.0640 + ud.z * r_p * 0.94))
             return pos, 0.5, 0.5
 
         pom_verts, _ = _add_transformed_cubesphere(bm, cuts=6, transform_fn=pom_fn, mat_idx=1, part_id=PART_POMPOM, tag_layer=tag_layer)
@@ -1569,7 +1570,7 @@ class HeroAssetLibrary:
             light_srgb=(0.595, 0.528, 0.475),
             n_cols=20, n_rows=12, fuzzy=False,
         )
-        mat_dome = _create_yarn_material("Mat_Hat_Wool", img_col, img_disp, bump_strength=0.35, sheen_w=0.90, sss_w=0.06, sheen_tint=(0.90, 0.85, 0.80))
+        mat_dome = _create_yarn_material("Mat_Hat_Wool", img_col, img_disp, bump_strength=0.35)
         mat_pom = _create_pompom_wool_material()
         mesh.materials.append(mat_dome)
         mesh.materials.append(mat_pom)
@@ -1595,33 +1596,14 @@ class HeroAssetLibrary:
             {"name": "pompom",   "head": (0.0, 0.0, 0.050), "tail": (0.0, 0.0, 0.078),  "parent": "hat_dome", "connected": True},
         ]
 
-        ps_dome = add_hair_system(
-            obj, name="PS_Hat_WoolFuzz", vg_density="VG_Hat_DomeFuzz",
-            material_slot_1based=1, count=750, hair_length=0.0032,
-            radius_scale=0.00014, kink='CURL', kink_amplitude=0.0012,
-            kink_frequency=3.0, roughness_random=0.0016,
-            child_nbr=4, rendered_child_count=10, display_percentage=100, tip_radius=0.25, hair_step=4
-        )
-        ps_pom = add_hair_system(
-            obj, name="PS_Hat_Pompom", vg_density="VG_Hat_PompomFuzz",
-            material_slot_1based=2, count=1150, hair_length=0.0110,
-            radius_scale=0.00038, kink='CURL', kink_amplitude=0.0025,
-            kink_frequency=1.8, roughness_random=0.0035,
-            child_nbr=5, rendered_child_count=12, display_percentage=100, tip_radius=0.45, hair_step=5
-        )
-        ps_dome.settings.use_fake_user = True
-        ps_pom.settings.use_fake_user = True
-
+        # no fuzz particles on the clothes: the strands caught every nearby lamp and glowed white / peach over the dark knit
         return {
             "mesh": mesh,
             "n_verts": n_v,
             "bones": bones,
             "weights": {"hat_dome": w_dome, "pompom": w_pom},
             "extra_vgs": {"VG_Hat_DomeFuzz": vg_dome_fuzz, "VG_Hat_PompomFuzz": vg_pom_fuzz},
-            "hairs": [
-                ("PS_Hat_WoolFuzz", ps_dome.settings, "VG_Hat_DomeFuzz"),
-                ("PS_Hat_Pompom", ps_pom.settings, "VG_Hat_PompomFuzz"),
-            ],
+            "hairs": [],
         }
 
     def _build_poncho_template(self, tmp_col):
@@ -1700,8 +1682,7 @@ class HeroAssetLibrary:
         )
         mat_poncho = _create_yarn_material(
             "Mat_Poncho_Knit", img_col, img_disp,
-            bump_strength=0.35, sheen_w=0.90, sss_w=0.06,
-            sheen_tint=(0.95, 0.96, 0.99)
+            bump_strength=0.35
         )
         mesh.materials.append(mat_poncho)
         mesh.use_fake_user = True
@@ -1727,22 +1708,13 @@ class HeroAssetLibrary:
             w_dict["hem_L"][vi] = t_skirt * max(0.0, vx) / (abs(vx) + abs(vy) + 1e-6)
             w_dict["hem_R"][vi] = t_skirt * max(0.0, -vx) / (abs(vx) + abs(vy) + 1e-6)
 
-        ps_poncho = add_hair_system(
-            obj, name="PS_Poncho_Mohair", vg_density="VG_Poncho_MohairFuzz",
-            material_slot_1based=1, count=750, hair_length=0.0032,
-            radius_scale=0.00014, kink='CURL', kink_amplitude=0.0012,
-            kink_frequency=3.0, roughness_random=0.0016,
-            child_nbr=4, rendered_child_count=10, display_percentage=100, tip_radius=0.25, hair_step=4
-        )   # short wool fuzz like the hat's dome: the knitted stitches stay readable
-        ps_poncho.settings.use_fake_user = True
-
         return {
             "mesh": mesh,
             "n_verts": n_v,
             "bones": bones,
             "weights": w_dict,
             "extra_vgs": {"VG_Poncho_MohairFuzz": vg_fuzz},
-            "hairs": [("PS_Poncho_Mohair", ps_poncho.settings, "VG_Poncho_MohairFuzz")],
+            "hairs": [],
         }
 
     def _spawn_from_template(self, scene, col, tpl, rig_name, mesh_obj_name, location, rot_z=0.0, with_hair=True):

@@ -21,8 +21,10 @@ from core.compat import (
 )
 from core.materials import get_snow_material, get_wood_material, get_matte_material, get_emissive_material
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
+from core import animation
 from core.camera import add_shot
 from core.choreo import Actor
+from core.soften import soften_rig
 from core.fx import create_falling_snow_system
 from core.terrain import GroundSampler, heightfield, fbm, mountain_range
 from core import timing
@@ -31,7 +33,7 @@ from assets.props_shared import build_pine_tree, build_garland_string, _box_to_b
 from assets.props_extra import build_snowman, build_cat, build_fire_bowl, build_flying_bird, fly_bird, add_point_glow, story_range, _finish, _sphere
 from assets.props_shared import build_street_lamp
 from assets.props_winter import (
-    build_chalet, build_market_stall, build_market_filler, build_light_string, build_tinsel, build_xmas_tree, build_cocoa_cup, build_gingerbread_house, _prism_roof, _gumdrop, _candy_cane,
+    build_chalet, build_market_stall, build_market_filler, build_light_string, build_tinsel, build_xmas_tree, build_cocoa_cup, build_gingerbread_house, _prism_roof, _gumdrop,
     hang_lantern, point_on_string,
 )
 from assets.people import random_person, animate_person_walk
@@ -225,8 +227,8 @@ def build_table_setting(col, props_col):
     _box_to_bm(bm, (lx_, ly_, ts + 0.0155), (0.014, 0.014, 0.022), 1)           # glowing candle glass (inside the posts)
     _finish(props_col, bm, "Table_Lantern", [get_matte_material("Mat_Lantern_Frame", (0.12, 0.10, 0.08), rough=0.4, metallic=0.8),
                                             get_emissive_material("Mat_Lantern_Glow_v2", (1.0, 0.72, 0.32), strength=3.0)])
-    add_point_glow(props_col, "Table_Lamp", (tx, ty + 0.025, ts + 0.04), 1.6, (1.0, 0.78, 0.5), 0.02, flicker=0.08, seed=3)
-    add_point_glow(props_col, "Table_Fill", (tx, ty + 0.10, tz + 0.18), 2.2, (1.0, 0.82, 0.6), 0.04)
+    add_point_glow(props_col, "Table_Lamp", (tx, ty + 0.025, ts + 0.04), 0.8, (1.0, 0.78, 0.5), 0.02, flicker=0.08, seed=3)
+    add_point_glow(props_col, "Table_Fill", (tx, ty + 0.10, tz + 0.18), 1.1, (1.0, 0.82, 0.6), 0.04)
     return (s1, s2)
 
 
@@ -920,6 +922,7 @@ def dusk_to_night(world, f0=940, f1=1110, cam_to=0.30, light_to=0.26):
 
 
 def build_scene_06(hero_lib):
+    animation.set_smooth(True)
     off, total = timing.begin_scene(SCENE)
     scene = bpy.data.scenes.new(SCENE)
     world = build_sky_world("World_Xmas_Dusk", horizon_srgb=(0.50, 0.28, 0.36), zenith_srgb=(0.04, 0.06, 0.20), strength=0.55,
@@ -994,49 +997,57 @@ def build_scene_06(hero_lib):
     # they stop at stalls, look, and walk on
     P.idle(first, 90)
     C.idle(first, 90)
-    waypoints = [(-3.6, 0.20), (-3.0, 0.30), (-2.2, 0.05), (-1.2, -0.15), (-0.10, STREET_Y)]
-    legs = [(91, 190), (191, 230), (231, 330), (331, 380), (381, 470), (471, 540)]
-    tp, tc = [(-3.6, STREET_Y + 0.15)], [(-3.6, STREET_Y - 0.12)]
-    # walk with stops: positions pass through the street, pausing at stalls (looking toward them)
-    P.walk(91, 480, [(-3.6, STREET_Y + 0.20), (-2.3, STREET_Y + 0.15), (-0.9, STREET_Y + 0.15), (-0.10, STREET_Y + 0.15)], step_frames=2)
-    C.walk(91, 480, [(-3.65, STREET_Y - 0.10), (-2.35, STREET_Y - 0.12), (-0.9, STREET_Y - 0.12), (-0.10, STREET_Y - 0.12)], step_frames=2)
-    for f in range(100, 480, 20):                         # they glance at the stalls while they walk
-        sec = f / 24.0
-        kf_bone(rig_pigeon, "head", f, rot=(0.0, 0.0, 0.45 * math.sin(sec * 0.9)))
-        kf_bone(rig_capy, "head", f, rot=(0.0, 0.0, -0.45 * math.sin(sec * 0.8 + 1)))
-    timing.add_event("steps", 91, dur=390)
-    timing.add_event("steps_wood", 481, dur=80)
-    timing.add_event("cup_clink", 605, dur=20)
-    # up the steps, to the chairs
+    # one continuous walk: along the street, up the three steps without a halt and between the tables to their own one.  The pigeon goes round
+    # the table on the north side, the capybara on the south side (clear of the guests' chairs, of our table and of its own chair).
     cx_p, cx_c = PIGEON_CX, TABLE[0] + 0.105
-    P.walk(481, 560, [(0.45, -0.10), (cx_p, TABLE[1] + 0.12)], step_frames=2)
-    C.walk(481, 560, [(0.45, -0.30), (cx_c, TABLE[1] + 0.12)], step_frames=2)
+    F_WP, F_WC = 588, 596                                 # the pigeon / the capybara stands next to its chair
+
+    def z_walk(x, y):
+        if x >= 0.25 or x < -0.26:
+            return ground.z(x, y)
+        z = base_ground.z(min(x, -0.16), y, default=0.0)
+        for xr in (-0.16, -0.04, 0.08, 0.20):             # risers: the body is lifted during the last bit before each of them
+            u = min(1.0, max(0.0, (x - (xr - 0.065)) / 0.065))
+            z += (DZ - base_ground.z(-0.17, y, default=0.0)) / 4.0 * u * u * (3 - 2 * u)
+        return z
+
+    def glance(amp, w, ph):                               # they look at the stalls while they walk
+        def fn(f):
+            k = min(1.0, max(0.0, min((f - 100) / 40.0, (500 - f) / 50.0)))
+            return amp * k * k * (3 - 2 * k) * math.sin(f / 24.0 * w + ph)
+        return fn
+    P.walk(91, F_WP, [(-3.6, STREET_Y + 0.20), (-2.3, STREET_Y + 0.15), (-0.9, STREET_Y + 0.15), (-0.10, STREET_Y + 0.13), (0.45, -0.13), (0.80, -0.16),
+                      (1.12, -0.12), (cx_p, TABLE[1] + 0.12)], head_fn=glance(0.45, 0.9, 0.0), z_fn=z_walk)
+    C.walk(91, F_WC, [(-3.65, STREET_Y - 0.10), (-2.35, STREET_Y - 0.12), (-0.9, STREET_Y - 0.12), (-0.10, STREET_Y - 0.14), (0.45, -0.28), (0.90, -0.32),
+                      (1.28, -0.39), (1.53, -0.405), (cx_c, TABLE[1] - 0.13)], head_fn=glance(-0.45, 0.8, 1.0), z_fn=z_walk)
+    timing.add_event("steps", 91, dur=390)
+    timing.add_event("steps_wood", 481, dur=115)
+    timing.add_event("cup_clink", 640, dur=20)
+    # onto the chairs
     set_key_interp('BEZIER')
     seat_z = DZ + 0.049
-    pose_pigeon_seated(rig_pigeon, 561, leg_angle=0.0, lean=0.0, wing_spread=0.0)
-    kf_bone(rig_pigeon, "tail_base", 561, rot=(0.0, 0.0, 0.0))
-    kf_bone(rig_pigeon, "tail_base", 574, rot=(TAIL_TUCKED, 0.0, 0.0))     # tail pressed up against the back while it hops onto the chair
+    pose_pigeon_seated(rig_pigeon, F_WP + 1, leg_angle=0.0, lean=0.0, wing_spread=0.0)
+    kf_bone(rig_pigeon, "tail_base", F_WP + 1, rot=(0.0, 0.0, 0.0))
+    kf_bone(rig_pigeon, "tail_base", F_WP + 14, rot=(TAIL_TUCKED, 0.0, 0.0))     # tail pressed up against the back while it hops onto the chair
     seat_yaw = {}                             # final yaw of each hero on the chair (held to the end: no slow 360-degree drift)
-    for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, 566, C.yaw), (rig_pigeon, cx_p, 1.45, 576, P.yaw)):
-        a = _rig_loc_at(rig, 560)
+    for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, F_WC + 2, C.yaw), (rig_pigeon, cx_p, 1.45, F_WP + 16, P.yaw)):
+        a = _rig_loc_at(rig, F_WC + 1)
+        kf_obj(rig, f0, loc=tuple(a), rot=(0, 0, y_in))
         dyaw = (yaw - y_in + math.pi) % (2 * math.pi) - math.pi
-        if rig is rig_capy:                   # the capybara turns round through the table side (never the long way)
-            while dyaw > 0.0:
-                dyaw -= 2 * math.pi
         seat_yaw[rig.name] = y_in + dyaw
         b = Vector((cx, TABLE[1] + 0.01, seat_z))
-        for k in range(0, 17, 2):
-            u = k / 16.0
+        for k in range(0, 21, 2):
+            u = k / 20.0
             e = u * u * (3 - 2 * u)
             pos = Vector(a).lerp(b, e) + Vector((0, 0, math.sin(math.pi * e) * 0.04))
             kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, y_in + dyaw * e))
-    pose_pigeon_seated(rig_pigeon, 600, leg_angle=1.15, lean=0.06, wing_spread=0.06)
-    kf_bone(rig_pigeon, "tail_base", 600, rot=(TAIL_TUCKED, 0.0, 0.0))     # stays tucked until it has sat down
-    kf_bone(rig_pigeon, "tail_base", 618, rot=(TAIL_SEATED, 0.0, 0.0))    # then relaxes into the gap in the chair back
-    pose_capybara_seated(rig_capy, 590, lean=0.04, foot_tuck=0.38)
-    for f in range(601, last + 1, 14):
+    pose_pigeon_seated(rig_pigeon, F_WP + 40, leg_angle=1.15, lean=0.06, wing_spread=0.06)
+    kf_bone(rig_pigeon, "tail_base", F_WP + 40, rot=(TAIL_TUCKED, 0.0, 0.0))     # stays tucked until it has sat down
+    kf_bone(rig_pigeon, "tail_base", F_WP + 58, rot=(TAIL_SEATED, 0.0, 0.0))    # then relaxes into the gap in the chair back
+    pose_capybara_seated(rig_capy, F_WC + 26, lean=0.04, foot_tuck=0.38)
+    for f in range(637, last + 1, 14):
         sec = f / 24.0
-        kf_bone(rig_pigeon, "head", f, rot=(0.06 + 0.05 * math.sin(sec * 1.7), 0.0, 0.35 * math.sin(sec * 0.45) - (0.1 if f > 1000 else 0.0)))
+        kf_bone(rig_pigeon, "head", f, rot=(0.06 + 0.05 * math.sin(sec * 1.7), 0.0, 0.35 * math.sin(sec * 0.45) - 0.1 * min(1.0, max(0.0, (f - 960) / 80.0))))
         kf_bone(rig_pigeon, "chest", f, rot=(0.05 + 0.02 * math.sin(sec * 1.6), 0.0, 0.0))
         kf_bone(rig_capy, "head", f, rot=(0.05 + 0.04 * math.sin(sec * 1.9), 0.0, -0.30 * math.sin(sec * 0.4)))
         kf_bone(rig_capy, "ear.L", f, rot=(0.0, 0.10 * math.sin(sec * 3.4), 0.0))
@@ -1358,4 +1369,6 @@ def build_scene_06(hero_lib):
              [(1830, (1.5, -7.0, 4.2)), (last, (1.5, -7.0, 4.3))], lens=20, fstop=8, seed=71, name="S06_11_Greeting", **K)
     scene.camera = [o for o in col_cams.objects if o.type == 'CAMERA'][0]
     flush_interp()
+    for rig in (rig_pigeon, rig_capy):
+        soften_rig(rig, last)
     return scene
