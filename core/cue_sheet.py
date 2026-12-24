@@ -6,16 +6,16 @@ All frames are SCENE frames (frame 1 = first frame of the scene's clip, 24 fps).
 gain/volumes are in dB relative to the normalised level of each file (music -20 LUFS, ambience -30 dBFS rms,
 sfx peak -6 dBFS).  Executed by tools/mix_soundtrack.py through apply(mix, cues).
 
-What changed against the 2026-12-19 version
-  * music: every file without a licence is gone (songs/Free/ only: CC0 / public domain / "no credit" files);
-  * every timing that the animation defines (cars, taxi, towers, jumps, gear, doors, fireworks, ...) is read from
-    render/audio/motion_cues.json (tools/probe_motion_cues.py) instead of being typed in;
-  * new real recordings sfx/19_audit_missing/: skis/snowboard/poles/bindings, sled on snow, capybara, furin,
-    bamboo, snowmobiles, gondola/chair, oohs, snow from the trees, hail on the glass, flags;
-  * the heroes have voices (capybara snort, pigeon coo / wing flap) at the emotional points;
-  * bridges between the scenes, "inhale -> hit" dynamics (ambience ducks before the big moments), small rooms
-    (reverb) for far-away sounds;  levels follow the camera: the hero in the shot is louder.
+Rework 2026-12-23 (every sound against the rendered videos of render/render 23.12)
+  * footsteps: one clean recorded step for EVERY contact of the walk cycle (render/audio/footfalls.json), the surface under the
+    feet picks the recording (snow, crunchy village snow, stone yard, wooden deck, cabin floor) - no walking loops any more;
+  * level and pan of steps, cars, cabins, skiers, boards follow the real camera (render/audio/geometry.json, tools/audio_geometry.py);
+  * whooshes and pass-bys are placed by their LOUDEST moment (peak=), hits by their onset (sync=);
+  * scene 5: no music before the push-off (1306); the sound of the slide is silent while the hero is in the air;
+  * sounds without a source in the picture are gone (sliding door in an open gate, cocoa pouring, the "crash" of a soft stop ...).
 """
+import os
+import json
 import math
 import numpy as np
 
@@ -34,6 +34,8 @@ GOND = "sfx/08_lift_gondola/"
 FOLEY = "sfx/15_impacts_foley/"
 R20 = "sfx/20_rework_2026/"            # downloaded 2026-12-20 (doors, steps, wings, shishiodoshi, fabric, snowfall ...)
 R21 = "sfx/21_review_2026/"            # downloaded after the frame review (snow impacts, gasps, dove, funicular, clean slide ...)
+
+R22 = "sfx/22_missing_2026_12_23/"      # found for the missing list of 2026-12-23 (pigeon feet, paws, ropeway door, clean ski glide, car seat ...)
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -85,8 +87,9 @@ _VOICE = {
     "call": [(A19 + "10", (0.65, 1.5), 1.00, 0.0), (A19 + "10", (0.65, 1.5), 0.86, -1.0), (R20 + "18", (0.05, 0.9), 0.80, -4.0),
              (A19 + "12", (12.9, 1.3), 0.90, -3.0), (R20 + "19", (3.85, 1.9), 1.00, -3.0)],
     "happy": [(R20 + "16", (2.25, 1.3), 1.00, -3.0), (R20 + "16", (3.75, 1.3), 0.95, -3.0), (R20 + "19", (6.0, 2.0), 0.90, -3.0),
-              (A19 + "10", (0.65, 1.5), 0.78, -1.0)],
-    "snort": [(R21 + "12", (0.0, 0.5), 1.30, -2.0), (R21 + "13", (0.15, 1.1), 1.35, -2.0), (R21 + "12", (0.65, 0.6), 1.20, -2.0),
+              (A19 + "10", (0.65, 1.5), 0.78, -1.0),
+              (R22 + "03", (20.15, 1.2), 0.92, -3.0)],
+    "snort": [(R22 + "03", (11.8, 0.35), 0.95, -2.0), (R22 + "03", (6.45, 0.5), 0.90, -2.0), (R22 + "03", (22.0, 0.95), 1.00, -3.0),
               (A19 + "10", (0.65, 1.0), 1.12, 0.0)],
 }
 
@@ -129,33 +132,102 @@ def snow_land(m, S, f, gain=-6.0, pan=0.0, k=0, foam=True, **kw):
     """soft landing in snow: a muffled thud (19/31) + a real snow impact (21/02 light, 21/03 body fall for heavy ones)
     + a puff of loose snow"""
     t = _THUMPS[k % len(_THUMPS)]
-    m.sfx_item(S, A19 + "31", f - 11, trim=(t - 0.45, 2.0), gain=gain, pan=pan, lp=5500, fo=0.5, **kw)
+    m.sfx_item(S, A19 + "31", f, trim=(t - 0.45, 2.0), gain=gain, pan=pan, lp=5500, fi=0.03, fo=0.5, sync=0.4, **kw)
     if gain >= -5.0:
         h = _HITS_HEAVY[_next("thump", len(_HITS_HEAVY))]
-        m.sfx_item(S, R21 + "03", f, trim=(h - 0.25, 1.2), gain=gain - 2, pan=pan, lp=4800, fo=0.4, sync=0.3)
+        m.sfx_item(S, R21 + "03", f, trim=(h - 0.25, 1.2), gain=gain - 2, pan=pan, lp=4800, fi=0.03, fo=0.4, sync=0.3)
     else:
         h = _HITS_LIGHT[_next("thump", len(_HITS_LIGHT))]
         m.sfx_item(S, R21 + "02", f, trim=(h - 0.2, 0.8), gain=gain - 3, pan=pan, lp=4200, fo=0.3, sync=0.3)
     if foam:
-        m.sfx_item(S, SN + "07", f, gain=gain - 6, lp=3200, pan=pan)
+        m.sfx_item(S, SN + "07", f, gain=gain - 8, lp=3200, pan=pan, sync=0.3)
 
 
-def _speed_keys(who, tag, speeds, f0, f1, on=0.0, mid=-4.0, off=-10.0, rng_db=10.0, dip=None):
-    """gain keys for a slide bed: +speed (relative to the 85th percentile), +which hero the camera follows, -dip in slow motion"""
+# ---------------------------------------------------------------------------------------------- perspective (2026-12-23)
+# render/audio/geometry.json: distance / pan of every moving thing seen from the active camera (tools/audio_geometry.py);
+# render/audio/footfalls.json: the exact frame of every step of the heroes and of the passers-by, with distance and pan
+_AUD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "render", "audio")
+GEO, FEET = {}, {}
+
+
+def _load_geometry():
+    if not GEO:
+        for d, fn in ((GEO, "geometry.json"), (FEET, "footfalls.json")):
+            with open(os.path.join(_AUD, fn), encoding="utf-8") as fh:
+                d.update(json.load(fh))
+
+
+def where(sc, name, f):
+    """(distance, pan) of an object at frame f"""
+    q = GEO[sc][name]
+    r = q[min(len(q) - 1, max(0, (int(round(f)) - q[0][0]) // 2))]
+    return r[1], r[2]
+
+
+def far(d, ref=1.0, k=14.0, lo=-18.0, hi=3.0):
+    """level (dB) of a source at distance d; `ref` = distance of the nominal level"""
+    return float(np.clip(-k * math.log10(max(d, 0.05) / ref), lo, hi))
+
+
+def follow(sc, name, f0, f1, ref=1.0, k=14.0, lo=-18.0, hi=3.0, width=0.8):
+    """(gain keys, pan keys) that keep a looped sound glued to a moving object, camera cuts included"""
+    q = [r for r in GEO[sc][name] if f0 - 2 <= r[0] <= f1 + 2]
+    return [(r[0], far(r[1], ref, k, lo, hi)) for r in q], [(r[0], r[2] * width) for r in q]
+
+
+# clean single steps per surface: (recording, pitch) - the capybara is heavier, the pigeon light and quick
+SURF = {
+    "snow":   {"capy": (R20 + "09", 1.00), "pigeon": (R21 + "15", 1.18), "photographer": (R20 + "11", 0.86), "ped": (FS + "01", 1.0)},
+    "crunch": {"capy": (R20 + "11", 1.00), "pigeon": (R21 + "15", 1.12), "photographer": (R20 + "11", 0.86), "ped": (FS + "01", 1.0)},
+    "stone":  {"capy": (R20 + "13", 0.95), "pigeon": (FS + "14", 1.2), "photographer": (R22 + "10", 0.95), "ped": (FS + "14", 1.0)},
+    "wood":   {"capy": (R21 + "09", 0.95), "pigeon": (R22 + "07", 1.00), "photographer": (R21 + "09", 0.80), "ped": (R21 + "09", 1.0)},
+}
+
+
+def walk(m, S, sc, who, f0, f1, surface, gain=-5.0, mingap=5.0, length=0.36, lp=None, k=14.0, maxd=99.0):
+    """one real footstep for EVERY contact of the walk between the frames (never a loop): surface decides the recording, the camera
+    distance the level.  The toy legs of the heroes can be faster than 5 steps/s: then only every 2nd-3rd contact sounds"""
+    kind = "ped" if who.startswith("S0") else who
+    spec, rate = SURF[surface][kind]
+    if spec == R22 + "07":                     # claws on parquet tick like a digital click: only the soft body of the step
+        lp, gain = min(lp or 2600, 2600), gain - 1.0
+    last = -999.0
+    for s in FEET[sc].get(who, []):
+        f, amp, d, pan = s[0], s[1], s[3], s[4]
+        if not f0 <= f <= f1 or f - last < mingap - 0.3 or d > maxd:
+            continue
+        last = f
+        m.step(S, spec, f, gain=gain + far(d, 0.6, k, -20.0, 2.5) + 14.0 * math.log10(max(0.45, amp)), pan=pan * 0.65, rate=rate,
+               length=length if kind != "pigeon" else 0.24, lp=lp, surface=surface)
+        if kind == "photographer" and surface == "stone":          # the heavy step + the claws of real paws on top
+            m.step(S, R22 + "08", f, gain=gain - 7 + far(d, 0.6, k, -20.0, 2.5), pan=pan * 0.65, rate=0.85, length=0.3, surface=surface)
+
+
+def pass_by(m, S, sc, name, f, spec, gain=-12.0, ref=1.0, trim=None, rate=1.0, lp=None, hp=None, vary=0.05, span=70, k=14.0, **kw):
+    """something passes the camera: the loudest moment of the recording lands on the closest frame, level = distance, pan = picture"""
+    d, _ = where(sc, name, f)
+    _, pans = follow(sc, name, f - span, f + span)
+    m.sfx_item(S, spec, f, peak=f, trim=trim, gain=gain + far(d, ref, k), rate=rate, lp=lp, hp=hp, vary=vary, pans=pans,
+               fi=0.12, fo=0.3, **kw)
+
+
+def slide_keys(sc, name, f0, f1, speeds, air=(), ref=1.0, lo=-15.0, dip=None):
+    """level of a slide on snow: camera distance + speed, silent while the hero is in the air"""
     fr = np.array([a for a, _ in speeds], float)
     vv = np.array([b for _, b in speeds], float)
-    vref = float(np.percentile(vv, 85)) or 1.0
+    vref = float(np.percentile(vv, 80)) or 1.0
     keys = []
-    for f in range(f0, f1 + 1, 30):
-        v = float(np.interp(f, fr, vv))
-        sp = float(np.clip(20 * math.log10(max(v, 1e-3) / vref), -rng_db, 0.0))
-        w = who(f)
-        k = on if w == tag else (mid if w == "x" else off)
-        d = 0.0
-        if dip:
-            a, b, depth = dip
-            d = -depth * math.sin(math.pi * min(1.0, max(0.0, (f - a) / float(b - a)))) ** 2
-        keys.append((f, k + sp + d))
+    for r in GEO[sc][name]:
+        f = r[0]
+        if not f0 <= f <= f1:
+            continue
+        sp = float(np.clip(20 * math.log10(max(float(np.interp(f, fr, vv)), 1e-4) / vref), -24.0, 1.0))
+        g = far(r[1], ref, 12.0, lo, 2.0) + sp
+        if any(a <= f <= b for a, b in air):
+            g -= 26.0
+        if dip and dip[0] <= f <= dip[1]:
+            g -= dip[2]
+        keys.append((f, g))
     return keys
 
 
@@ -164,64 +236,52 @@ def scene1(m, cues):
     S = 1
     sc = "01_China_Street"
     m.music_item(S, "music/01_china_street/01", at=1, to=2160 + 96, fi=3.0, fo=6.0, lufs=-20,
-                 auto=[(1, -4.5), (950, -4.5), (1250, 0), (1440, -3), (1850, -3), (2020, 0)])   # prologue was 3 dB below every other scene
+                 auto=[(1, -4.5), (950, -4.5), (1250, 0), (1440, -3), (1850, -3), (2020, 0)])
     m.amb_item(S, "ambience/01_city_night/01", 1, 2290, gain=-4, fi=2.0, fo=4.5)
-    m.amb_item(S, "ambience/01_city_night/02", 1, 2160, gain=-12, fi=3.0, fo=0.2, lp=5000)
-    m.amb_item(S, "ambience/01_city_night/05", 1, 1250, gain=-8, fi=3.0, fo=5.0)       # passers-by in the prologue
-    m.amb_item(S, MF + "07", 1, 2160, gain=-13, fi=3.0, fo=0.2, lp=2500)                  # a breath of wind
-    # murmur of the pairs chatting at the shop windows (lows and highs cut: you feel it, you do not hear words)
+    m.amb_item(S, "ambience/01_city_night/02", 1, 2160, gain=-12, fi=3.0, fo=1.5, lp=5000)
+    m.amb_item(S, "ambience/01_city_night/05", 1, 1250, gain=-10, fi=3.0, fo=5.0)              # passers-by in the prologue
+    m.amb_item(S, MF + "07", 1, 2160, gain=-13, fi=3.0, fo=1.5, lp=2500)                       # a breath of wind
     m.amb_item(S, "ambience/01_city_night/04", 420, 1760, gain=-15, fi=6.0, fo=6.0, hp=250, lp=2800, pan=-0.25)
 
-    # opening: one soft chime, the pigeons lift off in the crane shot
     m.sfx_item(S, BELL + "10", 5, gain=-19, pan=0.2, verb=("yard", -10))
-    m.sfx_item(S, BIRD + "09", 36, gain=-14, pan=-0.3, lp=7000)
-    flap(m, S, 842, gain=-23, pan=0.5, lp=6500)
-    flap(m, S, 1498, gain=-23, pan=-0.5, lp=6500)
+    # the flock really flies past the camera at 1025-1063 (S01_Bird2 / Bird0) - and only there
+    flap(m, S, 1025, gain=-18, pan=-0.6, lp=8000)
+    flap(m, S, 1058, gain=-20, pan=-0.4, lp=7000)
+    m.sfx_item(S, "sfx/04_vehicles/02", 700, gain=-23, lp=2000, pan=-0.5)                      # a distant horn over the wide shot
 
-    # traffic: every pass of the animation (events car_pass), centred in its window, alternating direction
-    cars = [f for f, _ in _evs(cues, sc, "car_pass")]
-    for i, f in enumerate(cars):
-        d = 1 if i % 2 == 0 else -1
-        if i % 3 == 2:       # ten passes of ONE 3.8 s clip were the most repetitive thing in the film: every third pass is another recording
-            m.sfx_item(S, "sfx/03_city_transport/01", f, trim=(0.3, 7.0), center=f + 55, gain=-9, sweep=(-0.85 * d, 0.85 * d),
-                       vary=0.06, hp=120, fo=0.8, fi=0.5)
-        else:
-            m.sfx_item(S, ["sfx/03_city_transport/02"], f, center=f + 55, gain=-7 - 2 * (i % 3), sweep=(-0.85 * d, 0.85 * d),
-                       vary=0.14, hp=120, lp=(9000, 6500)[i % 2], fo=0.25)
-    m.sfx_item(S, "sfx/03_city_transport/11", 560, center=650, gain=-13, sweep=(0.9, -0.9), lp=6000, fo=1.0)   # bus
-    m.sfx_item(S, "sfx/04_vehicles/02", 400, gain=-21, lp=2200, pan=-0.5)                                   # distant horns
-    m.sfx_item(S, "sfx/04_vehicles/01", 985, gain=-22, lp=2200, pan=0.4)
-    m.sfx_item(S, "sfx/05_doors/21", 410, gain=-19, pan=-0.6)                                               # shop bells
-    m.sfx_item(S, "sfx/05_doors/22", 1105, gain=-19, pan=0.55)
-    # street details: a swinging lantern creaks, pairs laugh behind the windows
-    for k, (f, pan) in enumerate(((300, -0.5), (980, 0.55), (1620, -0.35))):
-        m.sfx_item(S, FOLEY + "10", f, trim=(0.0, 1.2), gain=-27, lp=3000, pan=pan, fo=0.3)
-    m.sfx_item(S, CROWD + "31", 690, trim=(0.0, 2.2), gain=-27, lp=3500, pan=0.5, fo=0.5)
-    m.sfx_item(S, CROWD + "21", 1090, trim=(0.0, 2.5), gain=-27, lp=3500, pan=-0.5, fo=0.5)
-    m.sfx_item(S, CROWD + "36", 1250, gain=-28, lp=3500, pan=0.35)
+    # ---- traffic: the loudest moment of every pass = the frame where the car is closest to the camera
+    CAR = "sfx/03_city_transport/02"
+    for i, (n, f) in enumerate(((0, 62), (1, 317), (3, 353), (2, 553), (4, 1019), (6, 1311), (5, 1439), (8, 1699), (7, 1745), (9, 2031))):
+        pass_by(m, S, sc, f"S01_Traffic_{n}_Root", f, CAR, gain=-8.5, rate=(0.92, 1.05, 0.84, 0.98)[i % 4], hp=90, lp=(9000, 7500)[i % 2])
+    # the cars of the background traffic that the frames show passing (red 128, green 308 / 608, white-pink 790)
+    for f, g, r, pans in ((128, -9, 0.88, [(60, 0.05), (110, 0.45), (135, 0.85), (190, 0.9)]),
+                          (308, -14, 1.0, [(250, 0.0), (312, 0.4), (340, 0.7)]),
+                          (608, -9, 0.95, [(570, -0.2), (608, 0.5), (640, 0.9)]),
+                          (790, -10, 0.9, [(740, -0.1), (790, -0.6), (830, -0.9)])):
+        m.sfx_item(S, CAR, f, peak=f, gain=g, rate=r, pans=pans, hp=90, lp=8000, vary=0.03, fi=0.1, fo=0.3)
 
-    # pedestrians on both pavements (events steps)
-    ped = [(12, 696, -0.55), (202, 938, 0.5), (352, 930, -0.4), (552, 1288, 0.6), (902, 1480, -0.5),
-           (1402, 2033, 0.45), (1572, 2256, -0.6)]
-    for i, (a, b, pan) in enumerate(ped):
-        m.sfx_item(S, FS + ("04" if i % 2 else "01"), a, loop_to=b, pan=pan, gain=-23, lp=3500, fi=1.5, fo=2.0, norm="rms")
+    # ---- every passer-by near the camera has real steps in the snow, one per contact
+    for i in range(13):
+        walk(m, S, sc, f"S01_Ped_{i}", 1, 2160, "snow", gain=-12, maxd=3.0, lp=6000, length=0.3)
 
-    # the taxi: arrives (back-timed so that it stops on the end of the event), idles, the heroes walk, door, they board
-    arr, dur = _evs(cues, sc, "taxi_arrive")[0]
-    stop = arr + dur
-    m.sfx_item(S, "sfx/03_city_transport/07", stop - 340, ends=stop, gain=-5, lp=7000, fi=0.6, fo=0.4, duck=(-4, 3.0))
-    m.sfx_item(S, "sfx/04_vehicles/09", stop - 7, loop_to=2160 + 62, gain=-17, lp=450, hp=40, fi=1.5, fo=1.0, norm="rms")
-    st, sd = _evs(cues, sc, "steps")[0]
-    m.sfx_item(S, FS + "01", st, loop_to=st + sd, gain=-10, fi=0.3, fo=0.5)
-    do = _evs(cues, sc, "door_open")[0][0]
-    dc = _evs(cues, sc, "door_close")[0][0]
-    m.sfx_item(S, R20 + "01", do, gain=-7, duck=(-3, 1.0), sync=0.3)                                        # the taxi door opens (real car door)
-    m.sfx_item(S, "sfx/04_vehicles/05", do + 6, gain=-11, sync=0.3)                                         # ... and they climb in (onset on the frame)
-    m.sfx_item(S, R20 + "02", dc, gain=-5, duck=(-4, 1.5), sync=0.3)                                        # door shut (real, 0.4 s)
-    m.sfx_item(S, "sfx/03_city_transport/05", dc, gain=-10, sync=0.3)                                       # ... plus the weight of the slam
-    # the heroes' first voices: the capybara snorts, the pigeon coos before they board
-    capy(m, S, do + 14, gain=-17, rate=1.05, pan=-0.3, kind="snort")
-    pigeon(m, S, do + 70, gain=-19, pan=0.3, k=0)
+    # ---- the taxi: passes, comes back, stops at 1847; doors 1843-1880, the heroes walk over the snow and step onto its floor
+    TAXI, STOP = "S01_Beijing_Taxi_Root", 1847
+    _, pans = follow(sc, TAXI, 1560, 1860)
+    m.sfx_item(S, "sfx/03_city_transport/07", STOP - int(8.45 * FPS), trim=(0.0, 9.0), gain=-7, lp=7000, fi=0.8, fo=0.5, pans=pans, duck=(-3, 2.0))
+    g, p = follow(sc, TAXI, 1660, 2160, ref=0.7, k=10.0, lo=-10)
+    m.sfx_item(S, "sfx/04_vehicles/09", 1660, loop_to=2160 + 40, gain=-15, lp=600, hp=40, fi=2.0, fo=1.5, norm="rms", auto=g, pans=p)
+    walk(m, S, sc, "capy", 1845, 1922, "snow", gain=-4)
+    walk(m, S, sc, "pigeon", 1860, 1932, "snow", gain=-6)
+    walk(m, S, sc, "capy", 1922.1, 2000, "wood", gain=-9, lp=1800)                             # the rubber floor of the taxi: dull
+    walk(m, S, sc, "pigeon", 1932.1, 2000, "wood", gain=-12, lp=2200)
+    m.sfx_item(S, R20 + "01", 1844, gain=-9, pan=0.4, sync=0.3)                                # latch, the door swings open
+    m.sfx_item(S, R22 + "13", 1981, peak=1981, trim=(6.3, 1.1), gain=-17, lp=5000, pan=0.1, fi=0.05, fo=0.3)                    # they settle on the seat
+    m.sfx_item(S, R20 + "02", 2041, gain=-6, pan=0.3, sync=0.3, duck=(-3, 0.8))                # shut (real, 0.4 s)
+    m.sfx_item(S, "sfx/03_city_transport/05", 2041, gain=-13, pan=0.3, sync=0.3, lp=4000)      # ... the weight of the slam
+    pigeon(m, S, 990, gain=-20, pan=0.2, k=0)                                                  # hero close-ups
+    capy(m, S, 1478, gain=-19, rate=1.05, pan=-0.3, kind="snort")
+    pigeon(m, S, 1530, gain=-19, pan=0.3, k=0)
+    capy(m, S, 2075, gain=-18, rate=1.0, pan=-0.2, kind="happy")
 
 
 # ====================================================================================== scene 2
@@ -235,109 +295,95 @@ def scene2(m, cues):
 
     m.amb_item(S, "ambience/02_onsen_water/02", 1, 3672, gain=-6, fi=7.0, fo=4.0)
     m.amb_item(S, "ambience/02_onsen_water/01", 200, 3672, gain=-9, fi=8.0, fo=4.0)
-    m.amb_item(S, BIRD + "21", 1, 3672, gain=-21, fi=6.0, fo=4.0, lp=7000)                 # (summer forest birds: just a trace)
     m.amb_item(S, R20 + "31", 1, 3672, gain=-13, fi=6.0, fo=4.0, lp=9000, pan=0.15)          # winter birds: chickadees
     m.amb_item(S, MF + "07", 1130, 2070, gain=-8, fi=4.0, fo=4.0, lp=3000)                   # fly-over breeze
-    m.amb_item(S, "sfx/06_water_onsen/02", 561, 1100, gain=-10, fi=3.0, fo=3.0, lp=2500, pan=0.4)   # the big pool bubbling
+    m.amb_item(S, "sfx/06_water_onsen/02", 471, 1100, gain=-10, fi=3.0, fo=3.0, lp=2500, pan=0.3)   # the big pool bubbling
+    m.amb_item(S, "sfx/06_water_onsen/02", 1240, 1660, gain=-10, fi=2.5, fo=3.0, lp=3000)          # the fly-over right above the pool
     m.amb_item(S, "sfx/06_water_onsen/02", 2001, 3300, gain=-13, fi=3.0, fo=4.0, lp=2500, pan=0.4)
     m.amb_item(S, MF + "06", 3301, 3672, gain=-4, fi=4.0, fo=3.0)                             # rising into the steam
-    # the garden: water dripping into the stone basin (tsukubai), bamboo knocks (shishi-odoshi stand-in), wind chimes
-    m.amb_item(S, A19 + "14", 1061, 3300, gain=-13, fi=6.0, fo=6.0, lp=5500, pan=-0.45)
+    m.amb_item(S, A19 + "14", 1061, 3300, gain=-13, fi=6.0, fo=6.0, lp=5500, pan=-0.45)       # water into the stone basin
 
-    # ---- the taxi drives away (events taxi_leave), the heroes enter the courtyard
-    tl, td = _evs(cues, sc, "taxi_leave")[0]
-    m.sfx_item(S, "sfx/03_city_transport/09", tl - 16, gain=-6, lp=6000)
-    m.sfx_item(S, "sfx/03_city_transport/02", tl + 30, center=tl + 110, gain=-7, sweep=(-0.4, 0.95), lp=8000, duck=(-3, 1.0))
-    sj = _evs(cues, sc, "shoji")[0][0]
-    m.sfx_item(S, "sfx/05_doors/07", sj, gain=-8, pan=-0.2, sync=0.3)                        # shoji slides
-    sw, sd = _evs(cues, sc, "steps_wet")[0]
-    m.sfx_item(S, FS + "11", sw, loop_to=sw + sd, gain=-15, hp=200, lp=4500, fi=0.4, fo=0.7)    # wet deck steps
-    sp = _evs(cues, sc, "splash")[0][0]
-    m.sfx_item(S, "sfx/18_missing_for_film/09", sp, gain=-5, duck=(-5, 1.0), pan=0.3)       # splash into the water
-    m.sfx_item(S, "sfx/06_water_onsen/09", sp + 6, gain=-9, pan=0.35)
-    for k, f in enumerate((612, 648, 688, 712)):                                             # the wide pool shot (561-740): bathers stir, soft drips
-        m.sfx_item(S, "sfx/06_water_onsen/01", f, gain=-24 + (k % 2), pan=-0.5 + 0.3 * k, vary=0.12, lp=5000)
+    # ---- the taxi stands with a running engine, pulls away at 60 and is gone by ~230
+    TAXI = "S02_Beijing_Taxi_Root"
+    g, p = follow(sc, TAXI, 1, 240, ref=0.5, k=14.0, lo=-30)
+    m.sfx_item(S, "sfx/04_vehicles/09", 1, loop_to=240, gain=-11, lp=900, hp=40, fi=0.8, fo=1.2, norm="rms", auto=g, pans=p)
+    m.sfx_item(S, "sfx/03_city_transport/09", 58, gain=-10, lp=5000, sync=0.3, pans=p)         # the engine picks up
+    m.sfx_item(S, "sfx/03_city_transport/02", 120, trim=(0.95, 2.8), rate=0.8, gain=-13, lp=6000, fi=0.6, fo=1.2, pans=p)   # tyres on the wet road
+    # ---- through the gate: snow outside, the stone yard inside (the gate is open: no sliding door)
+    walk(m, S, sc, "pigeon", 300, 322, "snow", gain=-8)
+    walk(m, S, sc, "capy", 308, 330, "snow", gain=-6)
+    walk(m, S, sc, "pigeon", 322.1, 470, "stone", gain=-11)
+    walk(m, S, sc, "capy", 330.1, 475, "stone", gain=-7)
+    # the pool: ripples of the bathers closest to the camera
+    for k, (f, g, pan) in enumerate(((566, -21, 0.2), (623, -22, 0.1), (655, -21, -0.15), (700, -23, -0.3), (745, -16, -0.6), (767, -15, -0.2),
+                                     (800, -17, 0.0), (853, -16, 0.15), (1290, -18, 0.6), (1306, -18, 0.2), (1373, -17, -0.5), (1421, -16, -0.2),
+                                     (1487, -16, 0.1), (1583, -17, -0.1), (1609, -18, 0.3), (3490, -20, 0.4), (3531, -21, 0.5), (3579, -20, 0.2))):
+        m.sfx_item(S, ("sfx/06_water_onsen/01", "sfx/06_water_onsen/11", "sfx/06_water_onsen/01", "sfx/06_water_onsen/10")[k % 4], f, gain=g,
+                   pan=pan, vary=0.12, lp=5000, fo=0.3, sync=0.3)
+    flap(m, S, 703, gain=-21, pan=-0.7)                                                       # the flock over the pool
+    flap(m, S, 722, gain=-22, pan=-0.6)
     capy(m, S, 655, gain=-25, rate=0.9, pan=0.4, kind="happy")
-    for k, f in enumerate((741, 764, 790, 827)):
-        m.sfx_item(S, "sfx/06_water_onsen/01", f, gain=-15 + (k % 2), pan=0.5 - 0.2 * k, vary=0.12)
-    # heroes watch the bathers, meet the big capybara (events capy)
-    capy(m, S, 905, gain=-19, rate=0.95, pan=-0.2, kind="happy")
-    pigeon(m, S, 935, gain=-20, pan=0.25, k=1)
+    # heroes watch the bathers, meet the big capybara
+    walk(m, S, sc, "capy", 890, 1015, "stone", gain=-7)
+    walk(m, S, sc, "pigeon", 890, 1000, "stone", gain=-11)
     cp = [f for f, _ in _evs(cues, sc, "capy")]
     capy(m, S, cp[0], gain=-12, rate=0.9, pan=0.2, lp=5000)                                  # the big one greets them
-    m.sfx_item(S, FS + "01", 881, loop_to=1021, gain=-11, fi=0.3, fo=0.5)
-    cw = _evs(cues, sc, "cloth_whoosh")[0][0]
-    m.sfx_item(S, FOLEY + "11", cw, gain=-6)                                                 # poncho + hat appear
-    m.sfx_item(S, TR + "09", cw - 6, gain=-12)
+    pigeon(m, S, cp[0] + 40, gain=-19, pan=0.25, k=1)
+    m.sfx_item(S, FOLEY + "11", 1138, peak=1138, gain=-8)                                    # poncho + hat appear on the cut 1140
+    m.sfx_item(S, TR + "09", 1138, peak=1140, gain=-14)
 
-    # ---- the fly-over 1140-2140 (was 42 s without a single sound effect)
-    m.sfx_item(S, TR + "09", 1128, gain=-14, verb=("yard", -10))
-    flap(m, S, 1150, gain=-17, pan=-0.4)
-    flap(m, S, 1585, gain=-19, pan=0.5)
-    flap(m, S, 1990, gain=-19, pan=-0.3)
-    for k, (f, g, r, pan) in enumerate(((1350, -21, 1.0, 0.4), (1405, -24, 1.25, -0.2), (1440, -22, 0.95, 0.3), (1495, -23, 1.1, -0.4))):
-        m.sfx_item(S, "sfx/06_water_onsen/11" if k % 2 == 0 else "sfx/06_water_onsen/10", f, gain=g, rate=r, pan=pan, lp=6000, fo=0.3)
-    m.amb_item(S, A19 + "11", 1331, 1590, gain=-3, fi=3.0, fo=3.0, lp=3800, pan=0.15)        # a group of small animals fussing in the pool
-    capy(m, S, 1372, gain=-19, rate=0.9, pan=0.35, kind="happy")
-    capy(m, S, 1462, gain=-21, rate=1.1, pan=-0.3, kind="snort")
-    capy(m, S, 1528, gain=-22, rate=1.0, pan=0.1, kind="happy")
-    flap(m, S, 1235, gain=-24, pan=0.4)                                                      # the fly-over (1140-1330) was silent between the flaps
-    flap(m, S, 1290, gain=-25, pan=-0.4)
-    m.sfx_item(S, BIRD + "11", 1655, gain=-16, pan=0.4, lp=6500)                              # the cat on the roof
-    m.sfx_item(S, BIRD + "36", 1762, gain=-18, pan=-0.3, lp=6500)
-    m.amb_item(S, "ambience/05_fireplace/02", 1561, 2140, gain=-15, fi=5.0, fo=5.0, lp=3500, pan=0.2)   # the lanterns crackle softly
-    # shishi-odoshi stand-in: a bamboo knock every ~13 s through the garden scenes
-    rng = np.random.default_rng(21)
+    # ---- the fly-over 1140-2140
+    flap(m, S, 1152, gain=-19, pan=-0.4)
+    m.amb_item(S, A19 + "11", 1331, 1620, gain=-6, fi=3.0, fo=3.0, lp=3800, pan=0.15)        # small voices of the bathers
+    capy(m, S, 1372, gain=-19, rate=0.9, pan=-0.35, kind="happy")
+    capy(m, S, 1462, gain=-21, rate=1.1, pan=-0.1, kind="snort")
+    capy(m, S, 1590, gain=-20, rate=1.0, pan=0.1, kind="happy")
+    capy(m, S, 1693, gain=-19, rate=0.85, pan=-0.5, kind="happy")                            # past the big capybara
+    rng = np.random.default_rng(21)                                                          # bamboo knocks of the garden
     for f in range(1190, 3500, 318):
         f = int(f + rng.integers(-40, 40))
         if 2640 < f < 2960:
-            continue                                                                         # the self-timer is ticking: no knocks
-        if (f // 3) % 2:      # the real shishiodoshi of Kyoto (click at 1.1 s of the cut): every second knock
+            continue
+        if (f // 3) % 2:
             tc = (23.3, 52.0)[(f // 7) % 2]
-            m.sfx_item(S, R20 + "23", f, trim=(tc, 2.4), gain=-12, pan=-0.4, fo=0.5, verb=("yard", -9), sync=0.5)
+            m.sfx_item(S, R20 + "23", f, trim=(tc, 2.4), gain=-14, pan=-0.4, fo=0.5, verb=("yard", -9), sync=0.5)
         else:
-            m.sfx_item(S, A19 + "15", f, trim=(0.0, 1.5), gain=-17, pan=-0.4, vary=0.04, fo=0.3, verb=("yard", -9), sync=0.3)
-    # wind chimes (furin) now and then
-    for f, g, pan in ((1710, -22, 0.4), (2110, -23, -0.4), (2455, -22, 0.35), (3050, -23, -0.3)):
+            m.sfx_item(S, A19 + "15", f, trim=(0.0, 1.5), gain=-19, pan=-0.4, vary=0.04, fo=0.3, verb=("yard", -9), sync=0.3)
+    for f, g, pan in ((1710, -23, 0.4), (2110, -24, -0.4), (3050, -24, -0.3)):
         m.sfx_item(S, A19 + "13", f, trim=(0.0, 3.0), gain=g, pan=pan, fo=1.0, verb=("yard", -10))
-    m.sfx_item(S, A19 + "16", 1935, gain=-25, pan=0.2, fo=1.0)
-    m.sfx_item(S, A19 + "16", 3225, gain=-25, pan=-0.2, fo=1.0)
 
-    # ---- the little pigeon arrives, the tripod, the group photo
-    m.sfx_item(S, FS + "03", 2160, loop_to=2330, gain=-12, fi=0.3, fo=0.6)
-    m.sfx_item(S, R20 + "26", 2160, loop_to=2330, trim=(8.0, 40.0), gain=-18, lp=5000, fi=0.4, fo=0.8, norm="rms")   # over the stepping stones
-    m.sfx_item(S, "sfx/07_camera/10", 2331, gain=-12, trim=(0.0, 2.5))                       # tripod / camera setup
-    pc = _evs(cues, sc, "pigeon_coo")[0][0]
-    pigeon(m, S, pc, gain=-10, pan=-0.3, k=3)                                                # pigeon coo (the first onset on the event frame)
-    m.sfx_item(S, "sfx/10_cafe_kitchen/08", _evs(cues, sc, "cup_clink")[0][0], gain=-9)     # mug on the table
-    # self-timer ticks accelerate until the flash
+    # ---- the photographer (big capybara) walks past the lens, the tripod, the group photo
+    walk(m, S, sc, "photographer", 2160, 2320, "stone", gain=-7, length=0.42)
+    m.sfx_item(S, R20 + "30", 2240, peak=2228, trim=(1.5, 3.5), gain=-22, lp=6000, pan=0.4, fi=0.4, fo=0.8)   # fur / poncho brushes past the lens
+    m.sfx_item(S, "sfx/07_camera/10", 2335, gain=-15, trim=(0.0, 1.0), sync=0.3)              # the camera on its tripod focuses
+    walk(m, S, sc, "capy", 2488, 2535, "stone", gain=-12)
+    walk(m, S, sc, "pigeon", 2488, 2535, "stone", gain=-14)
+    pigeon(m, S, _evs(cues, sc, "pigeon_coo")[0][0], gain=-12, pan=-0.3, k=3)
     sh = _evs(cues, sc, "shutter")[0][0]
-    m.sfx_item(S, "sfx/07_camera/10", 2500, gain=-13, trim=(0.0, 1.0), sync=0.3)                 # the paw presses the timer button
-    m.sfx_item(S, "sfx/07_camera/05", 2503, gain=-17, sync=0.3)
+    m.sfx_item(S, "sfx/07_camera/05", 2503, gain=-13, sync=0.3)                               # the paw presses the button
     t, gap = 2640, 28
-    while t < sh - 2:                                                                          # beep = every LED blink of the animation
-        m.sfx_item(S, BELL + "30", t, gain=-15, vary=0.04, sync=0.3)
+    while t < sh - 2:                                                                         # beep = every LED blink of the animation
+        m.sfx_item(S, BELL + "30", t, gain=-15, sync=0.3)
         t += gap
         gap = max(6, gap - 4)
-    m.duck_window(S, sh - 12, sh + 4, -9, amb=True)                                         # everybody holds their breath
-    m.sfx_item(S, "sfx/07_camera/02", sh, gain=-2, duck=(-8, 0.5))                           # flash click
-    m.sfx_item(S, "sfx/18_missing_for_film/01", sh, gain=-9)
-    m.sfx_item(S, "sfx/07_camera/08", sh + 2, gain=-7)
-    m.sfx_item(S, "sfx/07_camera/04", sh + 7, gain=-11, trim=(0.0, 1.2))
-    capy(m, S, cp[1], gain=-11, rate=1.08, pan=-0.2, kind="happy")                           # the capybara is pleased
-    flap(m, S, cp[1] + 14, gain=-17, pan=0.3)
+    m.duck_window(S, sh - 12, sh + 4, -9, amb=True)
+    m.sfx_item(S, "sfx/07_camera/02", sh, gain=-3, duck=(-8, 0.5), sync=0.3)                  # flash click
+    m.sfx_item(S, "sfx/07_camera/08", sh + 1, gain=-10, sync=0.3)
+    capy(m, S, cp[1], gain=-12, rate=1.08, pan=-0.2, kind="happy")
     pigeon(m, S, cp[1] + 40, gain=-16, pan=0.25, k=2)
-    m.sfx_item(S, CROWD + "29", sh + 126, gain=-9)                                           # cheer right after the 5 s photo
-    m.sfx_item(S, CROWD + "02", sh + 135, gain=-15, pan=0.3)
-    m.sfx_item(S, CROWD + "42", sh + 170, gain=-25, lp=6000, pan=-0.2)
-    m.sfx_item(S, BELL + "10", 3141, gain=-14, verb=("yard", -9))
-    m.sfx_item(S, A19 + "16", 3152, gain=-22, pan=0.1, fo=1.0)
+    # the cheer of the group (2997): capybaras and the pigeon, no human crowd in the picture
+    for k, (df, r, pan) in enumerate(((3, 1.1, -0.35), (14, 0.85, 0.3), (27, 1.2, 0.05), (45, 0.95, -0.5), (62, 1.05, 0.45))):
+        capy(m, S, 2997 + df, gain=-13 - k, rate=r, pan=pan, kind=("happy", "call", "happy", "call", "happy")[k])
+    m.sfx_item(S, A19 + "11", 3000, loop_to=3130, gain=-19, norm="rms", fi=0.4, fo=1.5, lp=6000)
+    flap(m, S, 3003, gain=-14, pan=0.3)
+    walk(m, S, sc, "pigeon", 3150, 3222, "stone", gain=-10)
+    walk(m, S, sc, "capy", 3150, 3230, "stone", gain=-9)
+    m.sfx_item(S, BELL + "10", 3141, gain=-17, verb=("yard", -9))
 
-    # ---- rise into the steam: a swell that carries over into the cable-car scene
-    m.sfx_item(S, BELL + "32", 3305, gain=-23, pan=0.2, verb=("valley", -8))                 # the rise starts: a first shimmer (the 3241-3360 span was bare)
-    m.sfx_item(S, TR + "05", 3480, ends=3585, gain=-5)                                        # whoosh up into the steam
-    m.sfx_item(S, TR + "07", 3500, gain=-10, duck=(-3, 0.5))
-    m.sfx_item(S, BELL + "32", 3425, gain=-21, verb=("valley", -8))                            # glitter while the world falls away
+    # ---- rise into the steam
+    m.sfx_item(S, BELL + "32", 3305, gain=-23, pan=0.2, verb=("valley", -8))
+    m.sfx_item(S, TR + "05", 3560, peak=3560, gain=-7)
+    m.sfx_item(S, BELL + "32", 3425, gain=-22, verb=("valley", -8))
 
 
 # ====================================================================================== scene 3
@@ -351,42 +397,47 @@ def scene3(m, cues):
     m.amb_item(S, MF + "05", 1, 2472, gain=-11, fi=4.0, fo=4.0)
     m.amb_item(S, MF + "09", 230, 2472, gain=-5, fi=8.0, fo=4.0)
     m.amb_item(S, CROWD + "32", 701, 2060, gain=-23, fi=6.0, fo=6.0, lp=2500, pan=0.35)    # the resort far below
-    m.amb_item(S, CROWD + "48", 1100, 2100, gain=-27, fi=5.0, fo=6.0, lp=2000, pan=-0.4)
-    m.amb_item(S, GOND + "01", 400, 2200, gain=-17, fi=8.0, fo=8.0, lp=320)                # lift machinery hum
-    m.amb_item(S, A19 + "22", 422, 2330, gain=-12, fi=5.0, fo=6.0, lp=5000)                # the chair rolling on the cable (to the end of the shot)
+    m.amb_item(S, GOND + "01", 200, 2200, gain=-17, fi=6.0, fo=8.0, lp=320)                # lift machinery hum
+    m.amb_item(S, A19 + "22", 350, 2330, gain=-12, fi=4.0, fo=6.0, lp=5000)                # the chair rolling on the cable
+    g, p = follow(sc, "S03_Groomer", 1, 700, ref=2.5, lo=-16)
+    m.sfx_item(S, A19 + "20", 1, loop_to=700, gain=-22, norm="rms", fi=2.0, fo=6.0, lp=900, auto=g, pans=p)   # the groomer crawls
+    # the snowmobile drives 700-1500 (parked before): the approach / pass of the recording on its closest frame
+    pass_by(m, S, sc, "S03_Snowmobile_Run", 760, A19 + "17", gain=-14, ref=2.0, trim=(38.0, 24.0), lp=4500, hp=80, vary=0.0, span=400)
 
-    # ---- 1-335: down out of the clouds onto the base: two parked snowmobiles, one drives off, the groomer crawls
-    m.amb_item(S, A19 + "20", 1, 360, gain=-17, fi=3.0, fo=5.0, lp=900, pan=-0.5)           # the groomer
-    m.sfx_item(S, A19 + "17", 46, trim=(41.0, 24.0), gain=-23, lp=4500, hp=80, sweep=(-0.7, 0.8), fi=1.0, fo=1.5)
-
-    # ---- boarding: hop on the seat, the bar closes, the first voices
-    m.sfx_item(S, FOLEY + "10", 335, gain=-9, trim=(0.0, 1.4))                                # hopping onto the seat
-    capy(m, S, 338, gain=-15, rate=1.0, pan=-0.2)
-    m.sfx_item(S, "sfx/05_doors/20", bar, gain=-6)                                             # safety bar
-    m.sfx_item(S, GOND + "08", bar + 7, gain=-13)
-    pigeon(m, S, 372, gain=-19, pan=0.3, k=0)
-    # ---- the ride: sheaves + chair on every tower (positions evaluated from the animation)
+    # ---- boarding: the wooden deck, hop on the seat (capybara lands 293, pigeon 330), the bar
+    walk(m, S, sc, "capy", 160, 245, "wood", gain=4)
+    walk(m, S, sc, "pigeon", 160, 245, "wood", gain=4)
+    m.sfx_item(S, FOLEY + "12", 293, peak=293, gain=-18, lp=3000, pan=-0.2)
+    m.sfx_item(S, R22 + "13", 293, peak=294, trim=(26.8, 0.65), gain=-15, lp=4500, pan=-0.2, fi=0.05, fo=0.25)                   # onto the padded seat
+    m.sfx_item(S, FOLEY + "10", 296, peak=297, trim=(0.4, 1.1), gain=-17, lp=5000, pan=-0.1)  # the chair creaks under the capybara
+    flap(m, S, 312, gain=-17, pan=0.2)                                                        # the pigeon flutters up
+    m.sfx_item(S, FOLEY + "12", 330, peak=330, gain=-20, rate=1.25, lp=4500, pan=0.2)
+    m.sfx_item(S, "sfx/05_doors/20", bar, gain=-7, sync=0.3)                                   # safety bar
+    m.sfx_item(S, GOND + "08", bar + 1, gain=-16, sync=0.3)
+    capy(m, S, 372, gain=-16, rate=1.0, pan=-0.2)
+    pigeon(m, S, 402, gain=-19, pan=0.3, k=0)
+    # ---- the ride: sheaves + chair on every tower
     for k, f in enumerate(towers):
         pan = 0.15 * (1 if k % 2 else -1)
-        m.sfx_item(S, A19 + "23", f, trim=(6.5, 4.0), center=f, gain=-15, pan=pan, lp=6500)
-        m.sfx_item(S, GOND + "08", f, gain=-14, hp=150, vary=0.06, pan=pan)
-        m.sfx_item(S, GOND + "09", f, center=f, gain=-19, lp=3000)
-    for k, f in enumerate((760, 905, 1190, 1325, 1565, 1810, 1940)):                          # skiers & boarders below
-        d = 1 if k % 2 else -1
-        m.sfx_item(S, [SN + "03", SN + "05", TR + "18"], f, center=f, gain=-19, lp=3800, sweep=(-0.6 * d, 0.6 * d), vary=0.08)
-    m.sfx_item(S, A19 + "01", 1000, trim=(0.0, 2.6), gain=-24, lp=4500, sweep=(-0.5, 0.5))
-    m.sfx_item(S, A19 + "01", 1760, trim=(0.0, 2.6), gain=-25, lp=4500, sweep=(0.5, -0.5))
-    for f, pan in ((1215, 0.4), (1535, -0.4), (1885, 0.3)):                                     # kids whooping far below
-        m.sfx_item(S, CROWD + "49", f, trim=(0.0, 2.4), gain=-27, lp=3500, pan=pan, fo=0.5, verb=("valley", -7))
-    m.sfx_item(S, BELL + "01", 1101, gain=-17, pan=0.3)                                         # gingerbread house
+        m.sfx_item(S, A19 + "23", f, trim=(6.5, 4.0), peak=f, gain=-11, pan=pan, lp=6500, fi=0.5, fo=0.8)
+        m.sfx_item(S, GOND + "08", f, gain=-13, hp=150, vary=0.06, pan=pan, sync=0.3)
+    # chairs of the other rope brush past the camera
+    for n, f in ((9, 1429), (8, 1517), (7, 1611), (6, 1697), (19, 1811), (5, 1907)):
+        pass_by(m, S, sc, f"S03_Chair{n}_Root", f, GOND + "09", gain=-15, ref=0.4, lp=3500, vary=0.08)
+    # skiers, boarders and sleds that really pass under / beside the camera
+    ski = [A19 + "01", A19 + "02", SN + "03"]
+    trims = {ski[0]: (0.0, 2.2), ski[1]: (0.15, 1.1), ski[2]: (0.2, 2.2)}
+    for i, (n, f) in enumerate((("ski0", 416), ("ski1", 483), ("ski4", 653), ("board5", 691), ("sled3_Sled", 815), ("ski7", 917), ("board8", 1097),
+                                ("ski11", 1171), ("sled10_Sled", 1235), ("ski17", 1401), ("ski20", 1555), ("board21", 1701), ("ski15", 1727),
+                                ("sled14_Sled", 1803), ("board24", 1869), ("ski25", 1901), ("sled26_Sled", 1997), ("ski29", 2105), ("sled30_Sled", 2149))):
+        sp = ski[i % 3]
+        pass_by(m, S, sc, "S03_" + n, f, sp, gain=-11, ref=0.5, trim=trims[sp], lp=6500, hp=200, vary=0.08)
+    m.sfx_item(S, BELL + "01", 1101, gain=-18, pan=0.3)                                         # gingerbread house
     m.sfx_item(S, BELL + "28", 1388, trim=(0.0, 10.0), gain=-26, lp=3500, fo=3.0, verb=("valley", -8))   # the valley bell as they look back
-    # ---- top station: terminal noise, door, a station chime
-    m.amb_item(S, A19 + "24", 1990, 2424, gain=-10, fi=4.0, fo=4.0, lp=3500)
-    m.sfx_item(S, R21 + "08", 2001, trim=(23.8, 9.0), gain=-15, lp=5000, fi=1.0, fo=3.0, pan=-0.2)   # the real chairlift: the terminal wheels draw near (no door: the shot is an aerial view)
-    m.sfx_item(S, GOND + "04", 2035, gain=-24, pan=-0.3, lp=5000)
-    # ---- bridge into the sledding scene: wind rises into the snowfall
-    m.sfx_item(S, TR + "23", 2200, ends=2392, gain=-6)
-    m.sfx_item(S, "sfx/01_snow_wind/05", 2260, center=2330, gain=-9)
+    # ---- top station (an aerial view)
+    m.amb_item(S, A19 + "24", 1990, 2424, gain=-12, fi=4.0, fo=4.0, lp=3500)
+    m.sfx_item(S, TR + "23", 2360, peak=2360, gain=-9)                                          # wind rises into the snowfall of scene 4
+    m.sfx_item(S, "sfx/01_snow_wind/05", 2260, center=2330, gain=-11, fi=1.0, fo=1.0)
 
 
 # ====================================================================================== scene 4
@@ -394,112 +445,105 @@ def scene4(m, cues):
     S = 4
     sc = "04_Sledding"
     c4 = cues[sc]
-    air = [(int(a), int(b)) for a, b, h in c4["air"]]
-    land = (_evs(cues, sc, "land") or [(362, 10)])[0][0]
-    stop = (_evs(cues, sc, "sled_stop") or [(2230, 60)])[0][0]
-    lau = (_evs(cues, sc, "laughter") or [(2300, 40)])[0][0]
-    g_open = (_evs(cues, sc, "gondola_open") or [(2492, 48)])[0][0]
-    g_close = (_evs(cues, sc, "gondola_close") or [(2602, 48)])[0][0]
-    big = air[-1]
+    SLED = "S04_Hero_Sled"
+    # measured on the sled itself: lip / landing of the three kickers, and the soft stop
+    AIR = [(1070, 1094), (1376, 1408), (1628, 1673)]
+    STOP = 2231
     m.music_item(S, "music/04_sledding/03", at=1, to=655, fi=2.0, fo=3.0, lufs=-20)
-    m.music_item(S, "music/04_sledding/01", at=600, to=stop + 3, src_in=8.0, fi=3.0, fo=0.12, lufs=-20,
-                 auto=[(600, 0), (big[0] - 30, 0), (big[0] - 8, -13), (big[1] + 28, -13), (big[1] + 45, 0)])
-    m.music_item(S, "music/04_sledding/05", at=stop + 60, to=2880 + 72, fi=3.5, fo=5.0, lufs=-20)
+    m.music_item(S, "music/04_sledding/01", at=600, to=STOP + 50, src_in=8.0, fi=3.0, fo=4.5, lufs=-20,
+                 auto=[(600, 0), (AIR[2][0] - 30, 0), (AIR[2][0] - 8, -13), (AIR[2][1] - 2, -13), (AIR[2][1] + 12, 0)])
+    m.music_item(S, "music/04_sledding/05", at=STOP + 10, to=2880, fi=4.0, fo=4.5, lufs=-20)   # ends with the scene: scene 5 starts without music
 
-    m.amb_item(S, MF + "02", 1, 760, gain=-3, fi=2.0, fo=5.0)                                  # the summit plateau
-    m.amb_item(S, R20 + "32", 1, 420, gain=-10, fi=2.0, fo=5.0, lp=9000, hp=500)                 # the hiss of snowfall in the clouds (the first 5 s had no effects at all)
-    m.sfx_item(S, "sfx/01_snow_wind/05", 20, center=130, gain=-12, lp=3500)
-    m.amb_item(S, BELL + "02", 1, 620, gain=-23, fi=3.0, fo=4.0, lp=6000)                      # shop bells
-    m.amb_item(S, CROWD + "33", 1, 600, gain=-21, fi=3.0, fo=4.0, lp=3500, pan=-0.4)
+    m.amb_item(S, MF + "02", 1, 760, gain=-3, fi=2.0, fo=5.0)
+    m.amb_item(S, R20 + "32", 1, 420, gain=-10, fi=2.0, fo=5.0, lp=9000, hp=500)                 # the hiss of snowfall
+    m.sfx_item(S, "sfx/01_snow_wind/05", 20, center=130, gain=-13, lp=3500, fi=1.0, fo=1.0)
+    m.amb_item(S, CROWD + "33", 1, 600, gain=-22, fi=3.0, fo=4.0, lp=3500, pan=-0.4)
     m.amb_item(S, MF + "03", 1, 2952, gain=-4, fi=3.0, fo=4.0)
-    # the valley far below (bell + dogs) while the track runs to the snow bank
-    m.amb_item(S, BELL + "23", 1750, 2330, gain=-11, fi=6.0, fo=6.0, lp=3500, pan=0.25)
+    m.amb_item(S, BELL + "23", 1750, 2330, gain=-12, fi=6.0, fo=6.0, lp=3500, pan=0.25)        # the valley bells
+    flap(m, S, 421, gain=-16, pan=-0.15)                                                       # the flock passes right over the lens
 
-    # ---- the summit: steps, the sled comes out of the rack and flops onto the snow, dragged to the start
-    st, sd = _evs(cues, sc, "steps")[0]
-    m.sfx_item(S, R20 + "10", st, loop_to=st + sd, trim=(2.0, 12.0), gain=-13, fi=0.3, fo=0.5, norm="rms")   # real walking in snow
-    m.sfx_item(S, FOLEY + "10", land - 28, gain=-10, trim=(0.0, 1.5))                          # sled slides out of the rack
-    snow_land(m, S, land, gain=-6, k=6)                                                        # ... and flops onto the snow
-    m.sfx_item(S, A19 + "08", land + 42, loop_to=500, trim=(0.0, 10.5), gain=-10, hp=200, lp=4500, fi=0.3, fo=0.6, norm="rms")   # dragged to the start
-    capy(m, S, 462, gain=-16, rate=1.1, pan=-0.2)                                              # ready!
-    pigeon(m, S, 490, gain=-19, pan=0.3, k=1)
-    m.sfx_item(S, FS + "02", 600, loop_to=692, gain=-10, rate=1.2, fi=0.2, fo=0.3)             # the push-off run
-    capy(m, S, 614, gain=-14, rate=1.15, pan=-0.2)
-    # ---- the long run: runners on snow (real recording) + body + wind; level follows speed
-    base = [(690, -19), (780, -9), (1000, -8), (1460, -8), (1761, -7), (1990, -8), (2180, -10), (2230, -15)]
-    # the level also follows the CAMERA DISTANCE (frame review: the drone / big-air / bank shots show the sled as a tiny dot):
-    who4, kind4 = _cam(c4["markers"])
-
-    def dist4(f):
-        k = kind4(f)
-        return -10.0 if "drone" in k else -6.0 if ("bigair" in k or "bank" in k) else -4.0 if "sidetele" in k else -2.0 if "overshoulder" in k else 0.0
-    cuts = [int(a) for a, _ in c4["markers"] if 690 < int(a) < 2230]
-    fk = sorted(set(list(range(690, 2231, 30)) + cuts + [a - 1 for a in cuts] + [2230]))
-    spd = [(f, float(np.interp(f, [a for a, _ in base], [v for _, v in base])) + dist4(f)) for f in fk]
-    m.sfx_item(S, A19 + "09", 690, loop_to=stop + 6, gain=-9, hp=300, lp=6000, fi=1.5, fo=0.3, norm="rms", xfade=1.0, auto=spd)
-    m.sfx_item(S, A19 + "08", 690, loop_to=stop + 6, trim=(0.0, 10.5), gain=-17, lp=1500, fi=1.5, fo=0.3, norm="rms", xfade=0.8, auto=spd)
-    m.sfx_item(S, "sfx/01_snow_wind/01", 700, loop_to=stop + 6, gain=-14, fi=2.5, fo=0.3, norm="rms", auto=spd)
-    # kickers (frames measured from the animation): take-off, air, landing in the snow
-    for k, (a, b) in enumerate(air):
-        if k == len(air) - 1:
-            m.duck_window(S, a - 24, a + 4, -10, amb=True)                                     # inhale ...
-            m.sfx_item(S, TR + "25", a - 70, ends=b, gain=-8, duck=(-6, 1.0))                   # big air: whoosh -> hit on landing
-            snow_land(m, S, b, gain=-3, k=0, foam=True)
-            m.sfx_item(S, FOLEY + "03", b, gain=-14)
-            capy(m, S, a + 8, gain=-15, rate=1.25, pan=-0.2)                                    # "wheee"
-            pigeon(m, S, b + 14, gain=-17, pan=0.3, k=2)
-            m.sfx_item(S, CROWD + "22", b + 8, gain=-26, lp=4500, verb=("valley", -8))          # the village below applauds
-        elif k == 1:
-            m.sfx_item(S, TR + "13", a - 4, gain=-9)                                           # spin jump
-            snow_land(m, S, b, gain=-6, k=2)
+    # ---- the summit: steps, the sled out of the rack (328-362), flop, dragged (366-410 and 428-498)
+    walk(m, S, sc, "capy", 170, 545, "crunch", gain=-3)
+    walk(m, S, sc, "pigeon", 160, 505, "crunch", gain=-5)
+    m.sfx_item(S, FOLEY + "10", 340, peak=344, trim=(0.4, 1.1), gain=-16, lp=5000, fo=0.3)      # wood slides out of the rack
+    snow_land(m, S, 362, gain=-9, k=6, foam=False)
+    m.sfx_item(S, FOLEY + "01", 362, gain=-17, lp=3000, sync=0.3)
+    for a, b in ((368, 411), (427, 500)):
+        g, p = follow(sc, SLED, a, b, ref=0.6)
+        m.sfx_item(S, A19 + "08", a, loop_to=b, trim=(0.3, 1.5), xfade=0.4, gain=-9, hp=180, lp=5000, fi=0.25, fo=0.35, norm="rms", auto=g, pans=p)
+    m.sfx_item(S, FOLEY + "10", 570, peak=572, trim=(0.4, 1.1), gain=-15, lp=4500)              # the capybara sits down on the wooden sled (572)
+    m.sfx_item(S, FOLEY + "12", 571, peak=571, gain=-17, lp=3000)
+    capy(m, S, 584, gain=-15, rate=1.1, pan=-0.2)                                               # ready!
+    walk(m, S, sc, "pigeon", 600, 716, "crunch", gain=-3)                                       # the push-off run
+    flap(m, S, 694, gain=-14, pan=-0.2)                                                        # jumps (690) ...
+    m.sfx_item(S, FOLEY + "01", 718, gain=-15, lp=3500, sync=0.3)                              # ... and lands on the wood (718)
+    pigeon(m, S, 735, gain=-17, pan=0.2, k=1)
+    # ---- the run: runners on snow; level = speed + camera distance, silent in the air
+    sp = [(a, b) for a, b in c4["speed"]]
+    keys = slide_keys(sc, SLED, 628, STOP + 8, sp, air=AIR, ref=0.8, lo=-13)
+    _, p = follow(sc, SLED, 628, STOP + 8, width=0.5)
+    m.sfx_item(S, R22 + "22", 628, loop_to=STOP + 6, trim=(0.3, 16.5), gain=-7, hp=150, lp=6500, fi=0.8, fo=0.5, norm="rms", xfade=2.0, auto=keys, pans=p)
+    m.sfx_item(S, A19 + "09", 628, loop_to=STOP + 6, trim=(0.5, 8.3), gain=-13, hp=250, lp=6500, fi=0.8, fo=0.5, norm="rms", xfade=1.0, auto=keys, pans=p)
+    m.sfx_item(S, A19 + "08", 628, loop_to=STOP + 6, trim=(0.0, 10.5), gain=-15, lp=1500, fi=0.8, fo=0.5, norm="rms", xfade=0.8, auto=keys, pans=p)
+    m.sfx_item(S, "sfx/01_snow_wind/01", 700, loop_to=STOP + 6, gain=-15, fi=2.5, fo=2.0, norm="rms",
+               auto=[(700, -8), (900, -3), (1030, 0), (1850, 0), (1950, -8), (2231, -22)])      # head wind: dies with the speed
+    for k, (a, b) in enumerate(AIR):
+        d, _ = where(sc, SLED, b)
+        g = far(d, 1.0, 10.0)
+        if k == 2:
+            m.duck_window(S, a - 20, a + 6, -8, amb=True)                                      # inhale ...
+            m.sfx_item(S, TR + "25", b, trim=(0.0, 3.35), peak=b - 1, gain=-14, duck=(-3, 0.4))  # the hit of the whoosh = the landing
+            m.sfx_item(S, TR + "17", a, peak=a + 5, gain=-11)
+            snow_land(m, S, b, gain=-4 + g, k=0)
+            capy(m, S, a + 6, gain=-14, rate=1.25, pan=-0.2)                                    # "wheee"
+            pigeon(m, S, b + 16, gain=-16, pan=0.3, k=2)
         else:
-            m.sfx_item(S, SN + "05", a - 6, gain=-9)
-            snow_land(m, S, b, gain=-7, k=1)
-    # carving swooshes on the bends
+            m.sfx_item(S, TR + ("13" if k == 1 else "17"), a, peak=a + (12 if k == 1 else 5), gain=-11 + g)
+            snow_land(m, S, b, gain=-6 + g, k=1 + k)
+        m.sfx_item(S, FOLEY + "01", b, gain=-17 + g, lp=1800, sync=0.3)                         # the wooden body of the sled
     last = -999
     for f, sgn, a in c4["carves"]:
-        if any(x - 40 <= f <= y + 40 for x, y in air) or f - last < 60:
+        if any(x - 40 <= f <= y + 40 for x, y in AIR) or f - last < 60 or f > 2050:
             continue
         last = f
-        m.sfx_item(S, [TR + "01", TR + "02", TR + "03", TR + "18", TR + "22"], f, center=f, gain=-17,
-                   sweep=(-0.4 * sgn, 0.4 * sgn), lp=7000, vary=0.07)
-    # the last stretch: flags, snow falls from the branches, the valley below
-    m.sfx_item(S, A19 + "34", 1905, trim=(0.0, 4.0), gain=-21, pan=-0.4, lp=7000, fo=1.0)
-    m.sfx_item(S, A19 + "35", 1930, trim=(2.0, 5.0), gain=-22, pan=0.4, lp=6000, fo=1.0)
-    for f, (a, ln), pan in ((1962, (25.0, 2.2), 0.5), (2062, (23.1, 1.8), -0.5), (2148, (36.7, 1.8), 0.3)):
-        m.sfx_item(S, A19 + "30", f, trim=(a, ln), gain=-16, pan=pan, lp=6500, fo=0.5)
-    # ---- the crash into the snow bank and the laughter
-    m.sfx_item(S, A19 + "31", stop - 12, trim=(_THUMPS[0] - 0.5, 2.2), gain=-3, lp=5500)
-    m.sfx_item(S, FOLEY + "06", stop - 1, gain=-14, lp=600)                                     # the body of the hit
-    m.sfx_item(S, R21 + "03", stop, trim=(4.8, 1.3), gain=-7, lp=5000, fo=0.4, sync=0.3)         # a real body falling into hard snow
-    m.sfx_item(S, SN + "07", stop + 1, gain=-10, lp=3200)
-    m.sfx_item(S, SN + "08", stop + 6, gain=-15, lp=3000)
-    m.sfx_item(S, "sfx/18_missing_for_film/12", lau, gain=-9, sync=0.3)                         # heroes giggle (onset on the event)
-    capy(m, S, lau + 12, gain=-14, rate=1.1, pan=-0.2)
-    pigeon(m, S, lau + 34, gain=-16, pan=0.3, k=0)
-    m.sfx_item(S, CROWD + "34", lau + 6, gain=-15, pan=0.3)
-    m.sfx_item(S, CROWD + "35", lau + 16, gain=-17, pan=-0.3)
-    m.sfx_item(S, A19 + "08", 2330, loop_to=2446, trim=(0.0, 10.5), gain=-12, hp=250, lp=3500, fi=0.3, fo=0.5, norm="rms")   # pushing the sled to the rack
-    st2, sd2 = _evs(cues, sc, "steps")[1]
-    m.sfx_item(S, FS + "01", st2, loop_to=st2 + sd2, gain=-12, fi=0.3, fo=0.6)
-    m.sfx_item(S, FOLEY + "01", st2 + 140, gain=-11)                                            # sled leaned on the rack
-    # ---- the cabin: arrives and brakes, the doors, leaves
-    m.sfx_item(S, A19 + "25", aln(34.5, g_open - 6, 28.0), trim=(28.0, 12.5), gain=-12, fi=0.4, fo=1.2)   # pulls up, stops (clunk at 34.5 s)
-    m.amb_item(S, GOND + "02", 2400, 2952, gain=-20, fi=5.0, fo=4.0, lp=250)                  # lower gondola station
+        d, pan = where(sc, SLED, f)
+        m.sfx_item(S, A19 + "02", f, peak=f, trim=[(0.4, 1.3), (2.2, 1.0), (3.4, 1.0)][int(f) % 3], gain=-15 + far(d, 0.8, 12),
+                   pan=pan * 0.5, lp=6500, hp=200, vary=0.06, fi=0.05, fo=0.25)
+    pass_by(m, S, sc, "S04_NPCSled2", 1329, SN + "03", gain=-14, ref=0.6, lp=5500)
+    pass_by(m, S, sc, "S04_NPCski0", 1449, A19 + "01", gain=-13, ref=0.6, trim=(0.0, 2.2), lp=7000)
+    # ---- NOT a crash: the sled glides to a soft stop (2231), the snow creaks under the runners
+    m.sfx_item(S, A19 + "02", 2215, peak=2212, trim=(3.4, 1.0), rate=0.8, gain=-21, lp=3500, fi=0.2, fo=0.4)
+    m.sfx_item(S, FOLEY + "10", 2233, peak=2236, trim=(0.4, 1.1), gain=-20, lp=3500, fo=0.3)
+    # hop off: capybara lands 2280, pigeon 2294
+    flap(m, S, 2268, gain=-15, pan=0.3)
+    for f, g, sf, r in ((2280, -3, R20 + "11", 0.9), (2283.5, -6, R20 + "11", 1.0), (2294, -7, R21 + "15", 1.15)):
+        m.step(S, sf, f, gain=g, rate=r, pan=-0.15 if f < 2290 else 0.2, surface="crunch")
+    capy(m, S, 2302, gain=-14, rate=1.1, pan=-0.2, kind="happy")
+    pigeon(m, S, 2324, gain=-16, pan=0.3, k=0)
+    # the sled is pushed back to the rack (2330-2446), then the wooden station deck
+    g, p = follow(sc, SLED, 2330, 2448, ref=0.9)
+    m.sfx_item(S, A19 + "08", 2331, loop_to=2446, trim=(0.3, 1.5), xfade=0.4, gain=-11, hp=200, lp=4500, fi=0.4, fo=0.5, norm="rms", auto=g, pans=p)
+    m.sfx_item(S, FOLEY + "01", 2446, gain=-18, lp=4000, sync=0.3)
+    walk(m, S, sc, "capy", 2335, 2455, "crunch", gain=-3)
+    walk(m, S, sc, "pigeon", 2300, 2509, "crunch", gain=-5)
+    walk(m, S, sc, "capy", 2455.1, 2500, "wood", gain=3)
+    walk(m, S, sc, "pigeon", 2509.1, 2540, "wood", gain=7)
+    # ---- the cabin: brakes 2360-2480, doors 2492-2516, they hop in (2564 / 2602), doors 2602-2630, leaves 2640
+    m.sfx_item(S, A19 + "25", aln(34.7, 2480, 29.0), trim=(29.0, 9.0), gain=-13, fi=1.0, fo=2.0)
+    m.amb_item(S, GOND + "02", 2360, 2952, gain=-22, fi=4.0, fo=4.0, lp=240)
     m.amb_item(S, A19 + "24", 2420, 2700, gain=-17, fi=4.0, fo=5.0, lp=2500, pan=-0.3)
-    m.sfx_item(S, GOND + "06", g_open, gain=-6, sync=0.3)                                       # cabin door opens
-    m.sfx_item(S, R20 + "06", g_open, gain=-12, sync=0.3)                                       # ... (real sliding door under it)
-    m.sfx_item(S, R21 + "14", g_open + 4, trim=(0.9, 2.4), gain=-17, sync=0.2, fo=0.5)
-    m.sfx_item(S, GOND + "11", g_close, gain=-7, sync=0.3)                                      # ...and closes
-    m.sfx_item(S, R20 + "07", g_close + 1, trim=(2.6, 1.0), gain=-12, sync=0.3)                 # ... the real door thunk
-    m.sfx_item(S, GOND + "05", g_close + 1, gain=-10, sync=0.3)
-    m.sfx_item(S, GOND + "04", g_close + 14, gain=-24, pan=0.3, lp=5000)                       # station signal
-    m.sfx_item(S, GOND + "03", g_close + 38, gain=-10, lp=6000)                                # cabin leaves the station
-    m.sfx_item(S, R20 + "34", g_close + 30, trim=(9.5, 12.0), gain=-15, lp=6000, fi=1.0, fo=4.0, pan=0.1)   # the real cable car pulling away
-    m.sfx_item(S, GOND + "09", g_close + 63, gain=-15, lp=4000)
-    m.sfx_item(S, GOND + "08", g_close + 98, gain=-17)
-    # ---- bridge: the cabin interior of the next scene already fades in under the last seconds
-    m.amb_item(S, "sfx/01_snow_wind/11", 2700, 2952, gain=-14, fi=5.0, fo=0.2)
+    m.sfx_item(S, R22 + "25", 2490, trim=(0.0, 0.9), gain=-9, fo=0.3, sync=0.3)                  # the real latch of a ropeway cabin
+    m.sfx_item(S, R20 + "06", 2492, trim=(0.15, 1.2), gain=-9, fo=0.3, sync=0.3)                 # doors slide open
+    m.sfx_item(S, GOND + "06", 2493, trim=(0.0, 1.0), gain=-14, fo=0.3, sync=0.3)
+    for f, g, r in ((2564, -5, 0.85), (2602, -10, 1.15)):                                        # paws / feet on the cabin floor
+        m.step(S, R21 + "09", f, gain=g, rate=r, lp=2600, surface="cabin")
+    m.sfx_item(S, GOND + "06", 2603, trim=(0.0, 1.0), gain=-15, fo=0.3, sync=0.3)
+    m.sfx_item(S, GOND + "11", 2629, trim=(0.45, 1.2), peak=2629, gain=-12)
+    m.sfx_item(S, R22 + "25", 2629, trim=(0.0, 0.7), gain=-10, rate=0.92, fo=0.3, sync=0.3)                       # ... closed
+    m.sfx_item(S, R20 + "34", 2640, trim=(8.5, 14.0), gain=-14, lp=6000, fi=1.0, fo=4.0, pan=0.1)   # the real cable car pulling away
+    for f in (2687, 2795):                                                                       # cabins coming down pass by
+        m.sfx_item(S, GOND + "09", f, peak=f, gain=-16, lp=3500, vary=0.05)
+    m.amb_item(S, "sfx/01_snow_wind/11", 2700, 2952, gain=-14, fi=5.0, fo=2.0)
 
 
 # ====================================================================================== scene 5
@@ -508,270 +552,232 @@ def scene5(m, cues):
     sc = "05_SkiDescent"
     c5 = cues[sc]
     who, kind = _cam(c5["markers"])
-    # ---- fixed moments of the story (frames of the animation)
-    ARCH_LIP, ARCH_X, ARCH_LAND, SLOW_A, SLOW_B = 4633, 4700, 4767, 4620, 4780   # capybara: take-off / landing; pigeon: kicker 4667 .. landing 4735
-    F_STOP, G_P, G_C, F_END, F_J0, F_G, F_Gp = 930, 5090, 5170, 5400, 5414, 5500, 5532
-    RUN_END = F_END + 10
-    # ---- music: CC0 "Journey With No Name" up the mountain; "Carol of the Bells" (US Air Force Band, public domain) for the
-    #      descent - its quiet run-up (130-139 s of the file) is the breath before the arch and the "drop" (141 s) lands in the
-    #      flight over the arch; the music slows down with the slow motion;  "Silent Night" (piano, public domain) for the dusk
-    m.music_item(S, "songs/Free/FREE_04", at=1, to=1500, src_in=0.0, fi=4.0, fo=8.0, lufs=-21)
-    m.music_item(S, "songs/Free/FREE_05", at=1262, to=5320, slow=(SLOW_A, SLOW_B, 0.55), fi=6.0, fo=5.0, lufs=-19, gain=1.0,
-                 auto=[(1262, -4), (1500, 0), (4560, 0), (4650, 2.0), (5100, 1.0), (5230, 0)])
-    m.music_item(S, "songs/Free/FREE_02", at=5125, to=6050, fi=7.0, fo=5.0, lufs=-21, gain=0.0,
-                 auto=[(5125, -3), (5260, 0)])   # comes in under the last chord of the carol, rings on into the market
+    # ---- fixed moments of the picture (animation curves + frames of the render of 2026-12-23)
+    GO = 1306                                             # the capybara pushes off, the pigeon follows at 1314
+    AIR_C = [(2618, 2650), (2984, 3022), (4650, 4747)]     # capybara: take-off, landing (the last one: over the arch)
+    AIR_P = [(2567, 2593), (4680, 4723)]                   # pigeon (the last one: through the arch)
+    LIP, LAND = AIR_C[2]
+    G_P, G_C, STOP_C, STOP_P = 5099, 5177, 5400, 5410
+    # ---- MUSIC STARTS WITH THE DESCENT.  "Carol of the Bells" (US Air Force Band, public domain): its first note (1.37 s of the file)
+    #      sounds on the push-off, and the big "drop" (141 s) then falls by itself on the flight over the arch (4657)
+    a0 = GO - 2
+    m.music_item(S, "songs/Free/FREE_05", at=a0, to=5260, src_in=1.30, fi=0.05, fo=1.5, lufs=-19, gain=1.0,
+                 auto=[(a0, 11), (a0 + 105, 10), (a0 + 140, 5), (1660, 4), (1735, 0), (1850, 0), (1880, 7), (2040, 7), (2110, 0), (2400, 0), (2430, 7), (2540, 7), (2590, 0),
+                       (3215, 0), (3250, 7), (3500, 7), (3550, 0), (4560, 0), (4657, 2.0), (5100, 1.0), (5260, 0)])
+    m.music_item(S, "songs/Free/FREE_02", at=5122, to=6000 + 48, fi=2.5, fo=4.0, lufs=-21)      # after the finish: "Silent Night" for the dusk
 
     # ---- ambience
-    m.amb_item(S, GOND + "02", 1, 345, gain=-8, fi=2.0, fo=3.5, lp=700)                       # inside the cabin
-    m.amb_item(S, "sfx/01_snow_wind/11", 1, 345, gain=-8, fi=2.0, fo=3.5)
-    m.amb_item(S, MF + "04", 290, 1010, gain=-3, fi=3.5, fo=3.5)                              # blizzard along the lift
-    m.amb_item(S, R21 + "07", 60, 900, gain=-9, fi=6.0, fo=5.0, lp=3000)                        # a real cable car riding the rope
-    m.amb_item(S, GOND + "02", 345, 940, gain=-19, fi=3.0, fo=4.0, lp=400)
-    m.amb_item(S, "sfx/01_snow_wind/08", 120, 900, gain=-14, fi=6.0, fo=4.0, lp=1800)           # gusts pressing on the cabin
+    m.amb_item(S, GOND + "01", 1, 345, gain=-11, fi=1.0, fo=3.5, lp=500)                       # inside the cabin (08/02 is clipped: not used any more)
+    m.amb_item(S, "sfx/01_snow_wind/11", 1, 345, gain=-3, fi=1.0, fo=3.5)
+    m.amb_item(S, MF + "04", 290, 1010, gain=2, fi=3.5, fo=3.5)                              # blizzard along the lift
+    m.amb_item(S, R21 + "07", 1, 925, gain=-5, fi=2.0, fo=1.5, lp=3000)                         # a real cable car riding the rope, stops at 925
+    m.amb_item(S, "sfx/01_snow_wind/08", 120, 900, gain=-14, fi=6.0, fo=4.0, lp=1800)
     m.amb_item(S, A19 + "32", 1, 920, gain=-11, fi=6.0, fo=4.0, hp=1200, lp=9000)               # ice grains tick on the glass
-    m.amb_item(S, MF + "02", 940, 1380, gain=-2, fi=3.0, fo=5.0)                              # summit gale
-    m.amb_item(S, "sfx/01_snow_wind/12", 960, 1300, gain=-10, fi=3.0, fo=4.0)
-    m.amb_item(S, "sfx/01_snow_wind/01", 1300, RUN_END, gain=-9, fi=4.0, fo=4.0)
-    m.amb_item(S, MF + "05", 1300, 4750, gain=-9, fi=6.0, fo=6.0)
+    m.amb_item(S, MF + "02", 930, 1400, gain=2, fi=1.5, fo=4.0)                              # summit gale
+    m.amb_item(S, "sfx/01_snow_wind/12", 960, 1300, gain=-11, fi=3.0, fo=3.0)
+    m.amb_item(S, "sfx/01_snow_wind/01", GO, STOP_P, gain=-9, fi=3.0, fo=4.0)
+    m.amb_item(S, MF + "05", GO, 4750, gain=-9, fi=6.0, fo=6.0)
     m.amb_item(S, MF + "08", 4600, 6000, gain=-8, fi=7.0, fo=3.0)                            # dusk, forest hum, birds
     m.amb_item(S, CROWD + "50", 5550, 6000, gain=-28, fi=6.0, fo=3.0, lp=2500)                # village below
-    m.amb_item(S, GOND + "01", 5640, 6000, gain=-24, fi=6.0, fo=3.0, lp=220)                  # the lamps' transformer hum
 
-    # ---- the gondola ride 1-930: sheaves + the chair pass at every tower (positions evaluated from the animation)
+    # ---- the gondola 1-925: towers, the cabins that pass on the other rope, the stop
     tw = [int(f) for f, _, _ in c5.get("towers_cab", []) if f > 20] or [37, 166, 289, 409, 529, 649, 772]
     for k, f in enumerate(tw):
         pan = 0.2 * (1 if k % 2 else -1)
-        m.sfx_item(S, GOND + "08", f, gain=-11, hp=140, vary=0.06, pan=pan)
-        m.sfx_item(S, GOND + "09", f, center=f, gain=-17, lp=3500)
-        m.sfx_item(S, A19 + "23", f, trim=(6.5, 4.0), center=f, gain=-18, lp=2800, pan=pan)
-        m.sfx_item(S, FOLEY + "10", f + 20, trim=(0.0, 1.4), gain=-24, lp=2800, pan=-pan)      # the cabin sways and creaks
-    m.sfx_item(S, "sfx/05_doors/09", 470, trim=(0.0, 2.2), gain=-27, lp=2500)
-    m.sfx_item(S, A19 + "25", 80, trim=(2.0, 28.0), gain=-24, norm="rms", fi=3.0, fo=2.0, lp=3500)   # the cabin rolls on the cable
-    m.sfx_item(S, A19 + "25", aln(34.5, F_STOP, 28.0), trim=(28.0, 12.5), gain=-10, fi=0.4, fo=1.2)   # it brakes into the summit station
-    m.duck_window(S, F_STOP - 30, F_STOP + 10, -7, amb=True)
-    m.sfx_item(S, GOND + "06", F_STOP - 6, gain=-7)                                             # the doors slide open
-    m.sfx_item(S, GOND + "11", F_STOP + 2, gain=-12)
-    m.sfx_item(S, GOND + "11", F_STOP + 122, gain=-13, lp=5000)                                # ... and close behind them
-    # ---- summit: steps to the rack, take the gear, carry it, put it down, bindings, poles, push-off
-    st, sd = _evs(cues, sc, "steps")[0]
-    m.sfx_item(S, FS + "03", st, loop_to=st + sd, gain=-16, fi=0.3, fo=0.6)
-    m.sfx_item(S, R20 + "09", st, loop_to=st + sd, gain=-13, fi=0.3, fo=0.6, norm="rms", hp=150)   # real mountain boots in snow
-    capy(m, S, st + 4, gain=-16, rate=1.0, pan=-0.25)                                           # stepping out into the cold
-    pigeon(m, S, st + 30, gain=-18, pan=0.3, k=1)
-    lands = [f for f, _ in _evs(cues, sc, "land") if f < 1300]
-    takes = [f for f in lands if f < 1170]
-    puts = [f for f in lands if f >= 1170]
-    for i, f in enumerate(takes):
-        m.sfx_item(S, FOLEY + "18", f, gain=-16, pan=-0.2 if i == 0 else 0.2, lp=6000, sync=0.3)   # gear off the rack (metal clink)
-        m.sfx_item(S, FOLEY + "01", f + 2, gain=-19, pan=-0.2 if i == 0 else 0.2, sync=0.3)
-    m.sfx_item(S, FS + "03", takes[-1] + 6 if takes else 1150, loop_to=puts[0] if puts else 1185, gain=-13, fi=0.3, fo=0.6)   # carrying it
-    for i, f in enumerate(puts):
-        snow_land(m, S, f, gain=-12, pan=-0.2 if i == 0 else 0.2, k=6 + i, foam=False)           # laid on the snow
-        m.sfx_item(S, FOLEY + "19", f + 1, gain=-18, sync=0.3)
-    binds = [f for f, _ in _evs(cues, sc, "bindings")]
-    for i, f in enumerate(binds):
-        m.sfx_item(S, A19 + "06", f, trim=(0.0, 2.2) if i == 0 else (5.2, 2.2), gain=-10 - 2 * i, pan=-0.25 if i == 0 else 0.25, lp=8000, sync=0.3)
-    m.sfx_item(S, "sfx/05_doors/20", (binds[0] if binds else 1197) + 4, gain=-18, sync=0.3)
-    m.sfx_item(S, A19 + "07", 1262, trim=(4.9, 1.6), gain=-16, pan=0.3)                         # the pigeon taps its poles
-    m.sfx_item(S, A19 + "07", 1284, trim=(9.2, 1.4), gain=-16, pan=0.3)
-    m.sfx_item(S, SN + "03", 1296, gain=-12, duck=(-3, 0.5))                                    # push off
-    capy(m, S, 1306, gain=-12, rate=1.12, pan=-0.25)
-    pigeon(m, S, 1316, gain=-15, pan=0.3, k=2)
+        m.sfx_item(S, GOND + "08", f, gain=-13, hp=140, vary=0.06, pan=pan, sync=0.3)
+        m.sfx_item(S, A19 + "23", f, trim=(6.5, 4.0), peak=f, gain=-18, lp=3000, pan=pan, fi=0.5, fo=0.8)
+        m.sfx_item(S, FOLEY + "10", f + 14, peak=f + 14, trim=(0.4, 1.1), gain=-24, lp=2800, pan=-pan)    # the cabin sways and creaks
+    for n, f in ((9, 19), (7, 215), (6, 307), (5, 407), (4, 509), (3, 607), (2, 705), (1, 781)):
+        pass_by(m, S, sc, f"S05_Cab{n}", f, GOND + "09", gain=-18, ref=0.7, lp=3000, vary=0.06)
+    m.sfx_item(S, A19 + "25", aln(34.7, 922, 28.0), trim=(28.0, 9.5), gain=-12, fi=1.0, fo=1.5)   # brakes, stops
+    m.sfx_item(S, R22 + "25", 922, trim=(0.0, 0.9), gain=-10, fo=0.3, sync=0.3)                   # the real latch of a ropeway cabin
+    m.sfx_item(S, R20 + "06", 924, trim=(0.15, 1.2), gain=-8, fo=0.3, sync=0.3)                 # doors open 924-942
+    m.sfx_item(S, GOND + "06", 925, trim=(0.0, 0.9), gain=-14, fo=0.3, sync=0.3)
+    m.sfx_item(S, GOND + "06", 1040, trim=(0.0, 1.1), gain=-24, lp=5000, fo=0.3, sync=0.3)      # ... and close behind them 1040-1064
+    m.sfx_item(S, GOND + "11", 1064, trim=(0.45, 1.2), peak=1064, gain=-20, lp=5000)
+    m.sfx_item(S, R22 + "25", 1064, trim=(0.0, 0.7), gain=-18, rate=0.92, lp=6000, fo=0.3, sync=0.3)
+    # ---- summit: wooden platform, then snow
+    walk(m, S, sc, "pigeon", 945, 1022, "wood", gain=-5)
+    walk(m, S, sc, "capy", 963, 1046, "wood", gain=-3)
+    walk(m, S, sc, "pigeon", 1022.1, 1070, "snow", gain=-4)
+    walk(m, S, sc, "capy", 1046.1, 1090, "snow", gain=-2)
+    capy(m, S, 985, gain=-17, rate=1.0, pan=-0.1)
+    pigeon(m, S, 1078, gain=-18, pan=0.3, k=1)
+    # ---- the gear: board 1131, skis 1145 off the rack; laid on the snow 1185 / 1199; bindings 1197 / 1211
+    for i, (tk, pt, bd) in enumerate(((1131, 1185, 1197), (1145, 1199, 1211))):
+        pan = -0.2 if i == 0 else 0.2
+        m.sfx_item(S, FOLEY + "01", tk, gain=-17, lp=4500, pan=pan, rate=1.0 + 0.2 * i, sync=0.3)
+        m.sfx_item(S, R20 + "29", tk + 3, trim=(1.3, 0.5), gain=-22, pan=pan, fo=0.2, sync=0.2)    # sleeve
+        snow_land(m, S, pt, gain=-13, pan=pan, k=6 + i, foam=False)
+        m.sfx_item(S, A19 + "06", bd, peak=bd, trim=(0.4, 1.6) if i == 0 else (8.0, 1.6), gain=-11 - 2 * i, pan=pan, lp=8000)
+    # they slide up to the edge (1215-1297), a pole tap, a breath of silence, GO
+    for tag, a, b, ga in (("capy", 1216, 1283, -13), ("pigeon", 1230, 1298, -15)):
+        g, p = follow(sc, tag, a, b, ref=1.2)
+        m.sfx_item(S, R21 + "01", a, loop_to=b, gain=ga, hp=250, lp=5000, fi=0.8, fo=0.9, norm="rms", auto=g, pans=p)
+    m.sfx_item(S, A19 + "07", 1290, trim=(4.9, 1.0), gain=-17, pan=0.3, sync=0.3, fo=0.2)
+    m.sfx_item(S, A19 + "02", GO + 2, peak=GO + 4, trim=(0.4, 1.3), gain=-9, pan=-0.15, fi=0.05, fo=0.3)   # push off
+    m.sfx_item(S, A19 + "02", GO + 10, peak=GO + 13, trim=(2.2, 1.0), gain=-12, pan=0.2, fi=0.05, fo=0.3)
+    capy(m, S, GO + 26, gain=-13, rate=1.12, pan=-0.2)
+    pigeon(m, S, GO + 52, gain=-16, pan=0.3, k=2)
 
-    # ---- the descent: board/ski hiss from real recordings, follows the shot, the speed and the slow motion
-    kc = _speed_keys(who, "c", c5["capy"]["speed"], 1300, RUN_END, dip=(SLOW_A, SLOW_B, 8.0))
-    kp = _speed_keys(who, "p", c5["pigeon"]["speed"], 1300, RUN_END, dip=(SLOW_A, SLOW_B, 8.0))
-    kc = [(1300, -26), (1360, kc[2][1])] + kc[3:] + [(RUN_END, -10), (RUN_END + 14, -26)]
-    kp = [(1300, -26), (1360, kp[2][1])] + kp[3:] + [(RUN_END, -10), (RUN_END + 14, -26)]
-    m.sfx_item(S, R21 + "01", 1330, loop_to=RUN_END + 14, gain=-6, hp=250, lp=7500, fi=2.0, fo=0.8,
-               norm="rms", xfade=1.2, auto=kc)                                                  # the snowboard: CLEAN 12 s slide loop (frame review)
-    m.sfx_item(S, A19 + "05", 1330, loop_to=RUN_END + 14, trim=(55.0, 54.0), gain=-13, hp=250, lp=7000, fi=2.0, fo=0.8,
-               norm="rms", xfade=1.4, auto=kc)                                                  # ... with the long recording (variety) under it
-    m.sfx_item(S, A19 + "04", 1330, loop_to=RUN_END + 14, trim=(0.0, 64.0), gain=-7, hp=450, lp=7500, fi=2.0, fo=0.8,
-               norm="rms", xfade=1.4, auto=kp)                                                  # the skis (pigeon)
-    m.sfx_item(S, A19 + "05", 1330, loop_to=RUN_END + 14, trim=(55.0, 54.0), gain=-18, lp=1100, fi=2.0, fo=0.8,
-               norm="rms", xfade=1.4, auto=kc)                                                  # body of the board
-    # edge carving: skis' scrapes (19/02) + a swish; louder for the hero in the shot
-    chunks = [(0.4, 1.3), (2.2, 1.3), (3.4, 1.3), (5.1, 1.5), (6.6, 1.1)]
-    pool = [TR + "01", TR + "02", TR + "03", TR + "18", TR + "22", TR + "06"]
+    # ---- the descent: board / skis; level = camera distance + speed, silent in the air, slow motion pulls it down
+    SLOW = (4650, 4745, 6.0)
+    kc = slide_keys(sc, "capy", GO, STOP_C + 4, c5["capy"]["speed"], air=AIR_C, ref=1.3, lo=-17, dip=SLOW)
+    kp = slide_keys(sc, "pigeon", GO, STOP_P + 4, c5["pigeon"]["speed"], air=AIR_P, ref=1.3, lo=-17, dip=SLOW)
+    _, pc = follow(sc, "capy", GO, STOP_C + 4, width=0.55)
+    _, pp = follow(sc, "pigeon", GO, STOP_P + 4, width=0.55)
+    m.sfx_item(S, R21 + "01", GO, loop_to=STOP_C + 4, gain=-8, hp=220, lp=7500, fi=0.6, fo=0.4, norm="rms", xfade=1.2, auto=kc, pans=pc)
+    m.sfx_item(S, R21 + "01", GO, loop_to=STOP_C + 4, rate=0.7, gain=-15, lp=900, fi=0.6, fo=0.4, norm="rms", xfade=1.2, auto=kc, pans=pc)   # weight of the board
+    m.sfx_item(S, R22 + "21", GO + 8, loop_to=STOP_P + 4, trim=(68.0, 60.0), gain=-11.5, hp=350, lp=8000, fi=0.6, fo=0.4, norm="rms", xfade=1.4, auto=kp, pans=pp)
+    chunks = [(0.4, 1.3), (2.2, 1.0), (3.4, 1.0), (5.1, 1.0)]
     n_carve = 0
-    for hero, tag, side in (("capy", "c", -0.25), ("pigeon", "p", 0.25)):
+    for hero, air in (("capy", AIR_C), ("pigeon", AIR_P)):
         last = -999
         for f, sgn, a in c5[hero]["carves"]:
-            if f < 1330 or f > RUN_END or f - last < 55 or SLOW_A - 40 <= f <= SLOW_B:
+            if f < GO + 40 or f - last < 50 or any(x - 12 <= f <= y + 12 for x, y in air):
                 continue
             last = f
-            on = who(f) == tag
-            pan = (side - 0.45 * sgn, side + 0.45 * sgn)
-            m.sfx_item(S, pool, f, center=f, gain=-14 if on else -24, sweep=pan, lp=7500 if on else 4500, vary=0.08)
-            ch = chunks[n_carve % len(chunks)]
+            d, pan = where(sc, hero, f)
+            m.sfx_item(S, A19 + "02", f, peak=f, trim=chunks[n_carve % 4], gain=-10 + far(d, 1.3, 14, -18), pan=pan * 0.6, lp=8000 if d < 3 else 4500,
+                       hp=150, vary=0.06, fi=0.05, fo=0.25)
             n_carve += 1
-            m.sfx_item(S, A19 + "02", f - 8, trim=ch, gain=-12 if on else -22, sweep=pan, lp=8000 if on else 4500, vary=0.06, fo=0.25)
-    # jumps (frames measured from the animation); the big kicker is scored by hand below
-    nj = 0
-    for hero, tag in (("capy", "c"), ("pigeon", "p")):
-        for a, b, h in c5[hero]["air"]:
-            if SLOW_A - 40 <= a <= SLOW_B or a > 4400:
-                continue
-            on = who(a) == tag
-            off = 0 if on else -9
-            pan = -0.2 if tag == "c" else 0.2
-            m.sfx_item(S, TR + "17", a - 5, gain=-11 + off, pan=pan)
-            snow_land(m, S, b, gain=-6 + off, pan=pan, k=nj + 3)
-            if on and tag == "c":
-                capy(m, S, a + 4, gain=-16, rate=1.2, pan=-0.2)
-            elif on:
-                pigeon(m, S, a + 4, gain=-17, pan=0.2, k=nj)
-            nj += 1
-    # ---- the arch (slow motion): the pigeon spins in the tunnel, the capybara flips over its roof (lip 4633, apex 4700, landing 4767)
-    m.duck_window(S, ARCH_LIP - 60, ARCH_LIP + 70, -9, amb=True)                                # the wind drops away: time slows
-    m.sfx_item(S, FOLEY + "02", ARCH_LIP - 110, gain=-13)                                      # heart beats ...
-    m.sfx_item(S, FOLEY + "02", ARCH_LIP - 52, gain=-11, rate=1.1)
-    m.sfx_item(S, TR + "04", ARCH_LIP - 90, ends=ARCH_LIP, gain=-9)
-    m.sfx_item(S, TR + "25", ARCH_LIP - 50, ends=ARCH_LIP + 4, gain=-7)
-    m.sfx_item(S, TR + "17", ARCH_LIP - 4, gain=-9, rate=0.85, pan=-0.2)
-    m.sfx_item(S, TR + "13", ARCH_LIP + 16, gain=-9, rate=0.7)
-    m.sfx_item(S, TR + "14", ARCH_X - 10, center=ARCH_X + 14, gain=-11, sweep=(-0.4, 0.4), rate=0.7)
-    m.sfx_item(S, TR + "13", ARCH_X - 6, gain=-15, rate=0.6, pan=0.15)                          # the pigeon slips through the groove
-    capy(m, S, ARCH_LIP + 18, gain=-14, rate=0.8, pan=-0.2)                                    # a long slow "wooo"
-    snow_land(m, S, 4735, gain=-9, pan=0.3, k=5, foam=False)                                   # the pigeon lands first (event land 4735)
-    m.sfx_item(S, FOLEY + "03", ARCH_LAND, gain=-9, duck=(-5, 1.5))
-    snow_land(m, S, ARCH_LAND, gain=-3, k=0)
-    # (no crowd "oooh" here: frame review - there is nobody on the slope at the arch; the awe is the heroes' own voices)
-    pigeon(m, S, ARCH_LAND + 30, gain=-17, pan=0.3, k=1)
+    pass_by(m, S, sc, "S05_NPC10", 1357, A19 + "01", gain=-15, ref=0.6, trim=(0.0, 2.2), lp=6500)
+    pass_by(m, S, sc, "S05_NPC0", 2137, A19 + "01", gain=-13, ref=0.5, trim=(0.0, 2.2), lp=7000)
+    pass_by(m, S, sc, "S05_NPC0", 2621, SN + "03", gain=-15, ref=0.4, trim=(0.2, 2.2), lp=6000)
+    # jumps: whoosh on the take-off, thud on the landing frame
+    for k, (hero, (a, b)) in enumerate((("pigeon", AIR_P[0]), ("capy", AIR_C[0]), ("capy", AIR_C[1]))):
+        d, pan = where(sc, hero, b)
+        g = far(d, 1.4, 10, -9)
+        m.sfx_item(S, TR + "17", a, peak=a + 5, gain=-12 + g, pan=pan * 0.5)
+        snow_land(m, S, b, gain=(-6 if hero == "capy" else -9) + g, pan=pan * 0.5, k=k + 3)
+        if hero == "capy":
+            capy(m, S, a + 5, gain=-16, rate=1.2, pan=-0.2)
+        else:
+            flap(m, S, a + 4, gain=-15, pan=0.2)
+    # ---- the arch: the capybara flies over it (4650-4747), the pigeon through it (4680-4723)
+    m.duck_window(S, LIP - 40, LIP + 50, -8, amb=True)
+    m.sfx_item(S, TR + "17", LIP, peak=LIP + 4, gain=-9, rate=0.85, pan=-0.2)
+    m.sfx_item(S, TR + "13", 4695, peak=4695, gain=-11, rate=0.8)                              # the flip, apex 4692
+    m.sfx_item(S, TR + "14", 4700, peak=4702, gain=-15, rate=0.8, sweep=(-0.4, 0.4), lp=5000, fo=0.8)   # the pigeon slips through the tunnel
+    capy(m, S, LIP + 14, gain=-14, rate=0.85, pan=-0.2)
+    snow_land(m, S, AIR_P[1][1], gain=-11, pan=0.3, k=5, foam=False)
+    m.sfx_item(S, FOLEY + "03", LAND, trim=(0.0, 2.5), gain=-14, fo=1.0, sync=0.3)
+    snow_land(m, S, LAND, gain=-4, k=0)
+    pigeon(m, S, LAND + 34, gain=-17, pan=0.3, k=1)
 
-    # ---- the finish gate: the pigeon, then the capybara (flags, cheer, bell)
-    for g, tag, pan, ch in ((G_P, "p", 0.3, (0.0, 4.5)), (G_C, "c", -0.3, (5.5, 4.5))):
-        m.sfx_item(S, A19 + "34", g - 28, trim=(0.0, 4.0), gain=-22, pan=-pan, lp=7000, fo=1.0)
-        m.sfx_item(S, CROWD + "16", g - 6, trim=ch, gain=-27, pan=pan, lp=5500, fo=1.5, verb=("valley", -8))   # only a few tiny figures at the gate
-        m.sfx_item(S, BELL + "16", g + 2, gain=-20, pan=pan, verb=("yard", -10))
-        m.sfx_item(S, CROWD + "45", g + 40, trim=(0.0, 4.0), gain=-31, pan=-pan, lp=5000, fo=1.0)
+    # ---- the finish gate: pigeon 5099, capybara 5177
+    for g, pan, ch in ((G_P, 0.3, (0.0, 4.5)), (G_C, -0.3, (5.5, 4.5))):
+        m.sfx_item(S, A19 + "34", g - 20, trim=(0.0, 4.0), gain=-22, pan=-pan, lp=7000, fi=0.4, fo=1.0)
+        m.sfx_item(S, CROWD + "16", g + 2, trim=ch, gain=-26, pan=pan, lp=5500, fi=0.3, fo=1.5, verb=("valley", -8))
+        m.sfx_item(S, BELL + "16", g, gain=-20, pan=pan, verb=("yard", -10), sync=0.3)
 
-    # ---- arrival in the village: stop, joy hops, reunion hug, the gear thrown down, the walk into the village
-    m.sfx_item(S, SN + "07", F_END - 68, gain=-8, lp=3500)
-    m.sfx_item(S, SN + "08", F_END - 64, gain=-14, lp=3000)
-    m.sfx_item(S, SN + "07", F_END - 54, gain=-12, pan=0.4, lp=3500)
-    capy(m, S, F_J0, gain=-9, rate=1.2, pan=-0.2)
-    flap(m, S, F_J0 + 4, gain=-12, pan=0.3)
-    m.sfx_item(S, "sfx/18_missing_for_film/12", F_J0 + 26, gain=-15, pan=0.2)
-    pigeon(m, S, F_J0 + 42, gain=-13, pan=0.3, k=0)
-    m.sfx_item(S, FOLEY + "12", 5466, gain=-18, lp=5000)                                        # the hug
-    m.sfx_item(S, R20 + "29", 5466, trim=(0.5, 2.2), gain=-15, lp=6000, fo=0.5, sync=0.2)         # jackets rub together (real nylon)
-    m.sfx_item(S, A19 + "35", 5462, trim=(3.0, 1.6), gain=-23, lp=5000, pan=0.1)
-    flap(m, S, 5470, gain=-15, pan=0.3)
-    capy(m, S, 5476, gain=-11, rate=0.92, pan=-0.2, kind="happy")
-    for f, side in ((F_G, -0.2), (F_Gp, 0.2)):
-        snow_land(m, S, f, gain=-9, pan=side, k=2 + (f == F_Gp), foam=False)                    # the gear is thrown down
-        m.sfx_item(S, FOLEY + ("18" if f == F_G else "19"), f + 1, gain=-15, pan=side)
-    ws, wd = _evs(cues, sc, "steps")[1]
-    m.sfx_item(S, R20 + "11", ws, loop_to=ws + wd, trim=(8.0, 30.0), gain=-12, fi=0.4, fo=0.8, norm="rms", hp=120)   # packed crunchy village snow
-    m.sfx_item(S, BELL + "28", 5591, gain=-22, lp=5000, trim=(0.0, 14.0), fo=3.0, verb=("valley", -7))   # distant church bell
-    m.sfx_item(S, BIRD + "24", 5668, gain=-27, lp=2500, verb=("valley", -6))                    # a dog far away
-    m.sfx_item(S, BIRD + "18", 5740, trim=(0.0, 6.0), gain=-26, fo=2.0, verb=("valley", -7))    # an owl in the dusk
-    m.sfx_item(S, TR + "07", 5815, gain=-14)
-    m.sfx_item(S, BELL + "10", 5965, gain=-21, verb=("hall", -8))                               # bridge: one soft chime into the market
+    # ---- arrival: braking scrapes end on the stop frames, joy hops, the hug, the gear
+    for f, pan, g in ((STOP_C - 14, -0.2, -12), (STOP_P - 13, 0.25, -14)):
+        m.sfx_item(S, A19 + "02", f, peak=f, trim=(3.4, 1.0), gain=g, pan=pan, lp=6000, fi=0.05, fo=0.3)
+    capy(m, S, 5416, gain=-13, rate=1.2, pan=-0.2)
+    flap(m, S, 5424, gain=-16, pan=0.3)
+    pigeon(m, S, 5446, gain=-15, pan=0.3, k=0)
+    m.sfx_item(S, R20 + "29", 5470, trim=(1.3, 0.55), gain=-17, lp=6000, fo=0.2, sync=0.2)       # the hug: jackets rub together
+    m.sfx_item(S, FOLEY + "12", 5472, gain=-22, lp=3500, sync=0.3)
+    capy(m, S, 5482, gain=-13, rate=0.92, pan=-0.2, kind="happy")
+    for i, f in enumerate((5500, 5532)):                                                        # bindings opened, the gear laid down gently
+        pan = -0.2 + 0.4 * i
+        m.sfx_item(S, A19 + "06", f, peak=f, trim=(0.4, 1.4) if i == 0 else (8.0, 1.4), gain=-18, pan=pan, lp=7000)
+        snow_land(m, S, f + 12, gain=-19, pan=pan, k=2 + i, foam=False)
+    for i, f in enumerate((5552, 5566)):                                                        # ... and picked up
+        m.sfx_item(S, FOLEY + "01", f, gain=-23, pan=-0.2 + 0.4 * i, lp=3500, rate=1.1, sync=0.3)
+        m.sfx_item(S, R20 + "29", f + 2, trim=(3.0, 0.8), gain=-24, pan=-0.2 + 0.4 * i, lp=6000, fo=0.2)
+    walk(m, S, sc, "capy", 5596, 5800, "crunch", gain=3)                                        # the walk into the village
+    walk(m, S, sc, "pigeon", 5596, 5800, "crunch", gain=0)
+    m.sfx_item(S, BELL + "28", 5620, gain=-23, lp=5000, trim=(0.0, 14.0), fo=3.0, verb=("valley", -7))   # distant church bell
+    m.sfx_item(S, BELL + "10", 5965, gain=-22, verb=("hall", -8))
 
 
 # ====================================================================================== scene 6
 def scene6(m, cues):
     S = 6
     sc = "06_Market_Cafe"
-    # music: market tune, then "O Holy Night" (US Air Force Band of the Golden West, public domain): its swell (202-210 s of the
-    # file) is placed on the greeting, the quiet end of the piece rings out under the final chimes
-    m.music_item(S, "music/06_market_cafe/07", at=1, to=640, fi=3.0, fo=7.0, lufs=-20, gain=-1)
-    m.music_item(S, "songs/Free/FREE_10", at=544, to=1990, src_in=155.1, fi=8.0, fo=3.5, lufs=-20, gain=1.0,
+    m.music_item(S, "music/06_market_cafe/07", at=1, to=690, fi=3.0, fo=6.0, lufs=-20, gain=-1)
+    m.music_item(S, "songs/Free/FREE_10", at=544, to=1990, src_in=155.1, fi=5.0, fo=3.5, lufs=-20, gain=1.0,
                  auto=[(544, -2), (1000, 0), (1500, 1.0), (1826, 2.5), (1990, 0)])
 
     m.amb_item(S, "ambience/04_market_cafe/08", 1, 1100, gain=-6, fi=2.0, fo=5.0, lp=7500)
     m.amb_item(S, "ambience/04_market_cafe/05", 1, 700, gain=-11, fi=2.0, fo=5.0, hp=200, lp=5000)
-    m.amb_item(S, R20 + "31", 1, 520, gain=-19, fi=3.0, fo=4.0, lp=8000, pan=-0.3)                  # winter birds over the market
-    m.amb_item(S, "ambience/04_market_cafe/06", 91, 480, gain=-17, fi=3.0, fo=4.0, lp=4500, pan=-0.4)   # stall holders chatting
-    m.amb_item(S, "ambience/05_fireplace/01", 481, 2060, gain=-19, fi=4.0, fo=3.0, lp=9000)  # cosy veranda
+    m.amb_item(S, "ambience/04_market_cafe/06", 91, 480, gain=-17, fi=3.0, fo=4.0, lp=4500, pan=-0.4)
+    m.amb_item(S, "ambience/05_fireplace/04", 481, 1990, gain=-21, fi=4.0, fo=2.0, lp=6000)
     m.amb_item(S, "ambience/04_market_cafe/07", 481, 1650, gain=-14, fi=5.0, fo=6.0, lp=3500)
-    m.amb_item(S, "ambience/04_market_cafe/05", 1000, 1900, gain=-15, fi=6.0, fo=4.0, lp=3000, pan=-0.3)   # town watching the sky
-    m.amb_item(S, MF + "07", 600, 2060, gain=-15, fi=5.0, fo=3.0, lp=3500)
-    m.sfx_item(S, BELL + "22", 200, gain=-20, lp=5000, verb=("yard", -9))
-    m.sfx_item(S, BELL + "22", 1020, gain=-24, lp=4500, pan=0.3, verb=("valley", -8))
+    m.amb_item(S, "ambience/04_market_cafe/05", 1000, 1900, gain=-15, fi=6.0, fo=4.0, lp=3000, pan=-0.3)
+    m.amb_item(S, MF + "07", 600, 1990, gain=-15, fi=5.0, fo=2.0, lp=3500)
+    m.sfx_item(S, BELL + "22", 200, gain=-22, lp=5000, verb=("yard", -9))
 
-    # ---- the market and the walk to the veranda
-    st, sd = _evs(cues, sc, "steps")[0]
-    m.sfx_item(S, FS + "01", st, loop_to=st + sd, gain=-12, fi=0.4, fo=0.8, lp=4500)
-    m.sfx_item(S, "sfx/10_cafe_kitchen/12", 331, loop_to=480, gain=-23, fi=1.0, fo=1.5, lp=6000, pan=-0.6, norm="rms")
-    m.sfx_item(S, "sfx/10_cafe_kitchen/02", 345, gain=-17, pan=0.4)
-    m.sfx_item(S, BELL + "01", 365, gain=-17, pan=-0.2)
-    m.sfx_item(S, CROWD + "05", 380, gain=-21, pan=0.5, lp=4500)
-    capy(m, S, 160, gain=-18, rate=1.0, pan=-0.25)                                             # the heroes arrive at the market
+    # ---- the market: snow, then the wooden steps and the boards of the veranda
+    walk(m, S, sc, "capy", 105, 490, "crunch", gain=-3)
+    walk(m, S, sc, "pigeon", 105, 490, "snow", gain=-6)
+    walk(m, S, sc, "capy", 490.1, 562, "wood", gain=3)
+    walk(m, S, sc, "pigeon", 490.1, 562, "wood", gain=6)
+    m.sfx_item(S, R20 + "27", 496, trim=(2.0, 3.0), gain=-23, fi=0.3, fo=0.8, lp=3500)            # the old boards creak
+    m.sfx_item(S, "sfx/10_cafe_kitchen/12", 331, loop_to=480, gain=-25, fi=1.0, fo=1.5, lp=6000, pan=-0.6, norm="rms")
+    capy(m, S, 160, gain=-19, rate=1.0, pan=-0.25)
     pigeon(m, S, 262, gain=-20, pan=0.3, k=2)
-    sw, swd = _evs(cues, sc, "steps_wood")[0]
-    m.sfx_item(S, R21 + "09", sw, loop_to=sw + 81, trim=(19.0, 18.0), gain=-12, fi=0.2, fo=0.5, norm="rms")   # up the wooden steps: real sneakers on a deck (were heels on pavement)
-    m.sfx_item(S, R20 + "27", sw + 4, trim=(2.0, 4.0), gain=-21, fi=0.2, fo=0.8, lp=4500)        # old boards creak
-    for f, k in ((sw + 7, "05"), (sw + 28, "06"), (sw + 50, "07"), (sw + 69, "05")):
-        m.sfx_item(S, "sfx/18_missing_for_film/" + k, f, gain=-12, vary=0.08)
-    cc = _evs(cues, sc, "cup_clink")[0][0]
-    m.sfx_item(S, "sfx/10_cafe_kitchen/08", cc, gain=-9)                                        # mugs
-    m.sfx_item(S, "sfx/10_cafe_kitchen/09", cc + 23, gain=-12, pan=0.2)
-    # ---- cocoa close-ups 700-1000: pour, stir, marshmallow, kettle steam
-    m.amb_item(S, "sfx/06_water_onsen/08", 690, 1010, gain=-23, fi=3.0, fo=3.0, lp=6000, pan=0.3)   # kettle on the stove, hiss of steam
-    m.amb_item(S, R20 + "33", 700, 960, gain=-19, fi=3.0, fo=3.0, lp=5000, hp=300, pan=0.4)         # the milk steam wand of the cafe
-    m.sfx_item(S, "sfx/06_water_onsen/17", 705, gain=-12, pan=-0.1)                              # cocoa pours into the mug
-    m.sfx_item(S, "sfx/06_water_onsen/03", 712, gain=-22, pan=-0.2)
-    m.sfx_item(S, "sfx/10_cafe_kitchen/05", 745, gain=-17, lp=7000, pan=0.1)                     # a spoon stirs
-    m.sfx_item(S, "sfx/06_water_onsen/03", 790, gain=-22, pan=0.2)                              # the marshmallow plops in
-    m.sfx_item(S, "sfx/06_water_onsen/03", 815, gain=-26, pan=0.0)
-    m.sfx_item(S, "sfx/10_cafe_kitchen/14", 905, gain=-24, pan=0.4, lp=6000)                     # a cook's bell from the counter
-    capy(m, S, 930, gain=-17, rate=0.95, pan=-0.2, kind="happy")                                # blissful purr over the steam
-    m.sfx_item(S, BIRD + "36", 1085, gain=-24, pan=0.4, lp=6500)                                # the cat at the table
+    # onto the chairs: capybara seated 582, pigeon 592
+    m.sfx_item(S, FOLEY + "12", 582, peak=582, gain=-16, lp=3500, pan=-0.2)
+    m.sfx_item(S, FOLEY + "10", 583, peak=585, trim=(0.4, 1.1), gain=-18, lp=4500, pan=-0.2)
+    flap(m, S, 578, gain=-18, pan=0.2)
+    m.sfx_item(S, FOLEY + "12", 592, peak=592, gain=-21, rate=1.25, lp=4500, pan=0.2)
+    # ---- the mugs are full and steaming: only the warm room, a purr (no pouring, no stirring in the picture)
+    m.amb_item(S, "sfx/06_water_onsen/08", 690, 1010, gain=-24, fi=3.0, fo=3.0, lp=5000, pan=0.3)   # hiss of steam
+    m.sfx_item(S, "sfx/10_cafe_kitchen/08", 640, gain=-25, lp=5000, pan=0.5, sync=0.3)              # crockery at a table further away
+    capy(m, S, 930, gain=-17, rate=0.95, pan=-0.2, kind="happy")
 
-    # ---- fireworks: whistle ahead of the burst, bang slightly after the flash (light is faster than sound)
+    # ---- fireworks: the bang on the frame of the burst (+1), panned to the rocket; a whistle while a single rocket climbs
     rng = np.random.default_rng(5)
-    bangs = ["sfx/12_fireworks/04", "sfx/12_fireworks/05", "sfx/12_fireworks/11", "sfx/12_fireworks/03",
-             "sfx/12_fireworks/07", "sfx/12_fireworks/09"]
-    fw = sorted(int(e["frame"] - 16908) for e in cues[sc]["events"] if e["kind"] == "firework")
-    for i, f in enumerate(fw):
-        pan = float(rng.uniform(-0.75, 0.75))
-        if i % 2 == 0:
-            m.sfx_item(S, "sfx/12_fireworks/02", f - 26, ends=f + 2, trim=(0.0, 1.3), gain=-19, pan=pan, fo=0.15, lp=9000)
-        m.sfx_item(S, bangs, f, delay=float(rng.uniform(0.18, 0.5)), trim=(0.0, 1.8), gain=-12.5 + float(rng.uniform(-2, 1.5)),
-                   pan=pan, lp=float(rng.uniform(6500, 13000)), fo=0.7, vary=0.05, duck=(-2.5, 0.4), verb=("valley", -14))
-    # the audience reacts to the biggest volleys: "ooooh", a ripple of applause
+    F1, F2, F3, F5 = ("sfx/12_fireworks/" + x for x in ("11", "05", "03", "09"))
+    bangs = [(F2, (0.15, 0.95)), (F3, (0.0, 1.8)), (F1, (1.62, 1.35)), (F5, (0.03, 1.6)), ("sfx/12_fireworks/01", (0.0, 2.8))]
+    off = timing.master_start(sc) - 1
+    fw = [int(e["frame"]) - off for e in cues[sc]["events"] if e["kind"] == "firework"]
+    byf = sorted((f, i) for i, f in enumerate(fw))
+    last, nb = -99, 0
+    for f, i in byf:
+        name = f"FW_{i}_Rocket"
+        pan = where(sc, name, f)[1] * 0.8 if name in GEO[sc] else float(rng.uniform(-0.6, 0.6))
+        if f - last < 3:
+            continue                                          # bursts within 2 frames are one bang
+        n = sum(1 for g, _ in byf if f <= g < f + 3)
+        if f - last >= 24 and f < 1600:
+            m.sfx_item(S, "sfx/12_fireworks/02", f - 26, ends=f + 1, trim=(0.0, 1.1), gain=-20, pan=pan, fo=0.15, lp=9000)
+        dense = sum(1 for g, _ in byf if abs(g - f) <= 12)
+        sp, tr = bangs[nb % len(bangs)]
+        nb += 1
+        m.sfx_item(S, sp, f + 1, trim=tr, gain=-11.5 - min(5.0, 0.45 * dense) + min(2.0, 0.7 * (n - 1)) + float(rng.uniform(-1.5, 1.0)), pan=pan,
+                   lp=float(rng.uniform(7000, 13000)), fo=0.8, vary=0.06, sync=0.3, duck=(-2.0, 0.3), verb=("valley", -15))
+        last = f
     big, last = [], -999
-    for f in fw:
-        if sum(1 for g in fw if f <= g <= f + 30) >= 2 and f - last > 120 and f < 1800:     # 5 reactions through the show (was 2)
+    for f, _ in byf:
+        if sum(1 for g, _ in byf if f <= g <= f + 30) >= 2 and f - last > 120 and f < 1800:
             big.append(f)
             last = f
-    ooh = [(6.0, 2.4), (11.3, 2.0), (14.5, 2.0), (2.3, 2.0), (8.6, 2.0), (21.7, 2.0)]
-    aah = [(R21 + "04", (5.3, 1.8), -22), (A19 + "26", None, -23), (R21 + "06", (0.0, 1.3), -25), (R21 + "04", (12.6, 2.4), -22),
-           (A19 + "26", None, -23), (R21 + "05", (0.5, 1.9), -25)]     # real gasps of a crowd (21/04, 21/06) + wonder (21/05) + the oohs (19/26)
-    for i, f in enumerate(big[:7]):
-        pan = float(rng.uniform(-0.5, 0.5))
+    aah = [(R21 + "04", (5.3, 1.8), -22), (A19 + "26", (6.0, 2.4), -23), (R21 + "06", (0.0, 1.3), -25), (R21 + "04", (12.6, 2.4), -22),
+           (A19 + "26", (14.5, 2.0), -23), (R21 + "05", (0.5, 1.9), -25)]
+    for i, f in enumerate(big[:6]):
         sp, tr, g = aah[i % len(aah)]
-        m.sfx_item(S, sp, f + 14, trim=tr or ooh[i % len(ooh)], gain=g, pan=pan, lp=5500, fo=0.7, verb=("valley", -8))
-        if i % 2 == 1:
-            m.sfx_item(S, CROWD + "24", f + 70, trim=(0.0, 4.0), gain=-29, pan=-pan, lp=5500, fo=1.2)
-    m.sfx_item(S, CROWD + "38", 1290, gain=-14, pan=-0.2, trim=(0.0, 8.0), fo=2.0)
-    fc = _evs(cues, sc, "firecracker")[0][0]
-    m.sfx_item(S, "sfx/12_fireworks/10", fc - 2, gain=-12, trim=(0.0, 5.0), fo=1.0)             # party poppers
-    m.sfx_item(S, "sfx/18_missing_for_film/01", fc + 2, gain=-12)
-    m.sfx_item(S, "sfx/12_fireworks/01", fc + 30, gain=-12, trim=(0.0, 2.6), fo=0.8, pan=0.3)
-    # ---- the greeting (crowd_aah / bells events): inhale, then bells + crowd; the chimes ring out
+        m.sfx_item(S, sp, f + 12, trim=tr, gain=g, pan=float(rng.uniform(-0.5, 0.5)), lp=5500, fi=0.05, fo=0.7, verb=("valley", -8))
+    # ---- the greeting 1830: a held breath, then bells + crowd
     gr = _evs(cues, sc, "crowd_aah")[0][0]
-    m.duck_window(S, gr - 40, gr - 4, -7, amb=True)                                             # a held breath before the greeting
-    m.sfx_item(S, BELL + "13", gr - 4, gain=-8)
-    m.sfx_item(S, BELL + "12", gr, gain=-9)
-    m.sfx_item(S, BELL + "32", gr + 3, gain=-14, verb=("hall", -9))
-    m.sfx_item(S, CROWD + "22", gr + 2, gain=-9, fo=1.2)
-    m.sfx_item(S, A19 + "16", gr + 6, gain=-19, pan=-0.2, fo=1.0)
-    m.sfx_item(S, A19 + "13", gr + 18, trim=(0.0, 3.0), gain=-22, pan=0.2, fo=1.0)
-    m.sfx_item(S, BELL + "01", gr + 15, gain=-15, pan=-0.2)
-    capy(m, S, gr + 24, gain=-12, rate=1.05, pan=-0.2)
-    flap(m, S, gr + 30, gain=-14, pan=0.3)
+    m.duck_window(S, gr - 24, gr - 3, -5, amb=True)
+    m.sfx_item(S, BELL + "13", gr, gain=-9, sync=0.3)
+    m.sfx_item(S, BELL + "12", gr, gain=-10, sync=0.3)
+    m.sfx_item(S, BELL + "32", gr + 3, gain=-15, verb=("hall", -9))
+    m.sfx_item(S, CROWD + "22", gr + 4, gain=-12, fi=0.1, fo=1.2)
+    capy(m, S, gr + 24, gain=-13, rate=1.05, pan=-0.2)
+    flap(m, S, gr + 30, gain=-15, pan=0.3)
     pigeon(m, S, gr + 52, gain=-14, pan=0.3, k=1)
     fn = _evs(cues, sc, "final_note")[0][0]
-    m.sfx_item(S, BELL + "11", fn, gain=-12, verb=("hall", -8))
+    m.sfx_item(S, BELL + "11", fn, gain=-14, verb=("hall", -8), sync=0.3)
     m.sfx_item(S, BELL + "10", fn + 60, gain=-17, verb=("hall", -7), fo=1.5)
 
 
 def apply(m, cues):
+    _load_geometry()
     for k in _ck:
         _ck[k] = 0                      # the pools start from the same place on every run (deterministic mix)
     scene1(m, cues)

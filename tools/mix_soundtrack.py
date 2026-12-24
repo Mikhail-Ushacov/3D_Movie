@@ -1,11 +1,12 @@
-"""Build the film soundtrack from the real files in sounds/ and put it into render/*.mkv.
+"""Build the film soundtrack from the real files in sounds/ and put it into the MP4 files of render/render 23.12.
 
-    py -3 tools/mix_soundtrack.py                 # mix, write WAV/MP3 + stems, replace the audio in the MKV clips
+    py -3 tools/mix_soundtrack.py                 # mix, write WAV/MP3 + stems, replace the audio in the MP4 clips
     py -3 tools/mix_soundtrack.py --no-mux        # only the audio files (render/audio/final/)
     py -3 tools/mix_soundtrack.py --scenes 5,6    # only these scenes' clips are exported / muxed
 
 Needs render/audio/motion_cues.json (blender -b film.blend --python tools/probe_motion_cues.py).
-The cue sheet is core/cue_sheet.py.  Original MKVs are kept in render/_mkv_orig_audio/.
+Geometry of steps / cars / cameras: tools/audio_geometry.py.
+The cue sheet is core/cue_sheet.py.  Videos with the old sound are kept in render/_backup_23.12_old_sound/.
 """
 import os
 import sys
@@ -23,6 +24,10 @@ sys.path.insert(0, ROOT)
 import mixlib as ml  # noqa: E402
 
 
+VIDEO_DIR = os.path.join(ROOT, "render", "render 23.12")
+BACKUP_DIR = os.path.join(ROOT, "render", "_backup_23.12_old_sound")
+
+
 def write_wav(path, x):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     sf.write(path, np.clip(x, -1, 1), ml.SR, subtype="PCM_16")
@@ -31,11 +36,14 @@ def write_wav(path, x):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-mux", action="store_true")
-    ap.add_argument("--swap", action="store_true", help="only swap the staged MKVs in (render/_mkv_new -> render)")
+    ap.add_argument("--mux-only", action="store_true", help="put the WAVs that are already in render/audio/final into the MP4s")
+    ap.add_argument("--swap", action="store_true", help="only swap the staged MP4s in (render/_mp4_new -> render/render 23.12)")
     ap.add_argument("--scenes", default="")
     ap.add_argument("--target-lufs", type=float, default=-16.0)
     a = ap.parse_args()
     only = {int(x) for x in a.scenes.split(",") if x.strip()}
+    if a.mux_only:
+        return stage_and_swap(only)
     if a.swap:
         return stage_and_swap(only, swap_only=True)
     cues = json.load(open(os.path.join(ROOT, "render", "audio", "motion_cues.json"), encoding="utf-8"))
@@ -66,7 +74,7 @@ def main():
     for name, sc, f0, f1 in ml.CLIPS:
         if only and sc not in only:
             continue
-        write_wav(os.path.join(out, name + ".wav"), m.slice(m.final, sc, f0, f1))
+        write_wav(os.path.join(out, name + ".wav"), m.clip_audio(m.final, name, sc, f0, f1))
     for sc in range(1, 7):
         if only and sc not in only:
             continue
@@ -85,39 +93,34 @@ def main():
 
 
 def stage_and_swap(only, swap_only=False):
-    """new MKVs (original video stream copied, new sound) are staged in render/_mkv_new/; then swapped in
-    place of render/*.mkv (originals kept in render/_mkv_orig_audio/).  A clip that is open in another
-    program (FilmCraft) cannot be replaced: it stays staged, run `--swap` after closing the program."""
+    """New sound for the video files of the edit (VIDEO_DIR): the video stream is copied bit by bit, the names stay, so the edit project
+    keeps its links.  Originals are kept once in BACKUP_DIR and are always the source of the picture.  A file that is open in another
+    program cannot be replaced: it stays staged, run `--swap` after closing the program."""
+    from concurrent.futures import ThreadPoolExecutor
     out = os.path.join(ROOT, "render", "audio", "final")
-    bak = os.path.join(ROOT, "render", "_mkv_orig_audio")
-    new = os.path.join(ROOT, "render", "_mkv_new")
-    os.makedirs(bak, exist_ok=True)
+    new = os.path.join(ROOT, "render", "_mp4_new")
+    os.makedirs(BACKUP_DIR, exist_ok=True)
     os.makedirs(new, exist_ok=True)
-    pending = []
-    for name, sc, f0, f1 in ml.CLIPS:
-        if only and sc not in only:
-            continue
-        mkv = os.path.join(ROOT, "render", name + ".mkv")
-        b = os.path.join(bak, name + ".mkv")
-        n = os.path.join(new, name + ".mkv")
-        if not os.path.exists(b):
-            if not os.path.exists(mkv):
-                print("[mux] missing", mkv)
-                continue
-            shutil.copy2(mkv, b)
+
+    def one(c):
+        name, sc, f0, f1 = c
+        vid, b, n = (os.path.join(d, name + ".mp4") for d in (VIDEO_DIR, BACKUP_DIR, new))
         if not swap_only:
-            subprocess.run([ml.ffmpeg_exe(), "-y", "-v", "error", "-i", b, "-i", os.path.join(out, name + ".wav"),
-                            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-ar", "48000", n],
-                           check=True)
-            print("[mux] staged", name)
+            if not os.path.exists(b):
+                shutil.copy2(vid, b + ".part")
+                os.replace(b + ".part", b)
+            subprocess.run([ml.ffmpeg_exe(), "-y", "-v", "error", "-i", b, "-i", os.path.join(out, name + ".wav"), "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-map_metadata", "0", "-movflags", "+faststart", n], check=True)
         if os.path.exists(n):
             try:
-                os.replace(n, mkv)
-                print("[swap] replaced", name)
+                os.replace(n, vid)
+                return "replaced " + name
             except PermissionError:
-                pending.append(name)
-    if pending:
-        print("[swap] LOCKED (close FilmCraft, then run: py -3 tools/mix_soundtrack.py --swap):", ", ".join(pending))
+                return "LOCKED (close the editor, then: py -3 tools/mix_soundtrack.py --swap) " + name
+        return "nothing staged for " + name
+    with ThreadPoolExecutor(3) as ex:
+        for r in ex.map(one, [c for c in ml.CLIPS if not only or c[1] in only]):
+            print("[mux]", r)
 
 
 if __name__ == "__main__":

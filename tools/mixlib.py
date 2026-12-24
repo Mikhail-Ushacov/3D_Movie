@@ -3,6 +3,7 @@ import os
 import glob
 import hashlib
 import subprocess
+from fractions import Fraction
 import numpy as np
 from scipy import signal
 
@@ -43,6 +44,23 @@ def resolve(spec):
 
 _mem = {}
 
+# recording faults inside otherwise good files: {spec: [seconds]} -> 0.16 s around the click is cut out (crossfaded).  Beds only.
+CLICKS = {"ambience/01_city_night/01": [31.6], "ambience/02_onsen_water/02": [27.0, 31.6, 42.0],
+          "ambience/03_mountain_forest/08": [59.6, 99.8], "ambience/04_market_cafe/08": [0.1],
+          "sfx/19_audit_missing/25": [43.3]}
+
+
+def _clean(x, spec):
+    """no DC / rumble below 20 Hz, no clicks listed in CLICKS"""
+    x = x - x.mean(axis=0)
+    x = signal.sosfilt(signal.butter(2, 20, "hp", fs=SR, output="sos"), x, axis=0).astype(np.float32)
+    xf, h = int(0.04 * SR), int(0.08 * SR)
+    for t in sorted(CLICKS.get(spec, []), reverse=True):
+        a, b = max(int(t * SR) - h, xf), int(t * SR) + h
+        r = np.linspace(0, np.pi / 2, xf)[:, None].astype(np.float32)
+        x = np.concatenate([x[:a - xf], x[a - xf:a] * np.cos(r) + x[b - xf:b] * np.sin(r), x[b:]], axis=0)
+    return x
+
 
 def load(spec):
     """decoded stereo float32 @ SR, shape (n, 2); cached on disk"""
@@ -59,8 +77,18 @@ def load(spec):
                            capture_output=True, check=True)
         x = np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
         np.save(cp, x)
+    x = _clean(x, spec)
     _mem[spec] = x
     return x
+
+
+def loudest_time(x, win=0.05):
+    """seconds from the start of `x` to the middle of its loudest `win` s (the "pass" of a whoosh or a car)"""
+    n = max(1, int(win * SR))
+    c = np.cumsum(np.concatenate([[0.0], (x.astype(np.float64) ** 2).sum(axis=1)]))
+    if len(c) <= n + 1:
+        return len(x) / SR / 2.0
+    return (int(np.argmax(c[n:] - c[:-n])) + n / 2.0) / SR
 
 
 def onset_time(x, frac=0.3, search=2.5):
@@ -108,11 +136,8 @@ def resample(x, rate):
     """change speed/pitch by `rate` (>1 faster)"""
     if abs(rate - 1.0) < 1e-3:
         return x
-    n = int(len(x) / rate)
-    t = np.arange(n) * rate
-    i = np.minimum(t.astype(np.int64), len(x) - 2)
-    fr = (t - i)[:, None].astype(np.float32)
-    return x[i] * (1 - fr) + x[i + 1] * fr
+    fr = Fraction(1.0 / rate).limit_denominator(160)               # polyphase filter: no aliasing (was linear interpolation)
+    return signal.resample_poly(x, fr.numerator, fr.denominator, axis=0).astype(np.float32)
 
 
 def pan_apply(x, pan):
@@ -230,16 +255,66 @@ def true_peak_db(x):
     return 20 * np.log10(np.abs(y).max() + 1e-12)
 
 
-def limiter(x, ceiling_db=-1.5, look=0.005):
-    """lookahead limiter: gain reduction = moving average of the running-min of the required gain"""
+def limiter(x, ceiling_db=-1.5, look=0.004, release=0.14):
+    """lookahead peak limiter with a smooth release (the old one had no release: the gain followed every wave and the fireworks
+    crackled).  Gain needed per ms -> lookahead minimum -> exponential release -> smoothed -> interpolated to samples"""
     from scipy.ndimage import minimum_filter1d, uniform_filter1d
-    c = db(ceiling_db)
-    pk = np.abs(x).max(axis=1)
-    g = np.minimum(1.0, c / np.maximum(pk, 1e-9)).astype(np.float32)
-    w = int(look * SR)
-    gr = minimum_filter1d(g, size=2 * w + 1)
-    gr = uniform_filter1d(gr, size=2 * w + 1)
-    return x * gr[:, None]
+    c, h = db(ceiling_db), SR // 1000
+    m = len(x) // h + 1
+    pk = np.abs(np.concatenate([x, np.zeros((m * h - len(x), 2), np.float32)])).max(axis=1).reshape(m, h).max(axis=1)
+    need = 20 * np.log10(np.minimum(1.0, c / np.maximum(pk, 1e-9)))
+    k = int(look * 1000)
+    need = minimum_filter1d(need, size=2 * k + 3)
+    g, a, cur = np.empty(m), np.exp(-1.0 / (release * 1000)), 0.0
+    for i, v in enumerate(need):
+        cur = v if v < cur * a else cur * a
+        g[i] = cur
+    g = uniform_filter1d(g, size=2 * k + 1, mode="nearest")
+    g = np.interp(np.arange(len(x)), (np.arange(m) + 0.5) * h, g)
+    return np.clip(x * (10.0 ** (g / 20.0)).astype(np.float32)[:, None], -c, c)
+
+
+_bank = {}
+
+
+def step_bank(spec, length=0.36, pre=0.012, clean=-13.0):
+    """single footsteps cut out of a walking recording: only steps that are clearly heard (the tail of the previous one is at
+    least 13 dB lower).  Every slice starts `pre` s before its contact and has the same loudness"""
+    key = (spec, length)
+    if key in _bank:
+        return _bank[key]
+    from scipy.ndimage import uniform_filter1d
+    x = load(spec)
+    h = int(0.005 * SR)
+    e = np.abs(filt(x, hp=120)).mean(axis=1)
+    e = uniform_filter1d(e[: len(e) // h * h].reshape(-1, h).mean(axis=1), 3)
+    top = np.percentile(e, 99)
+    hits, i, last = [], 6, -999
+    while i < len(e) - 12:
+        if e[i] > 0.2 * top and e[i] > 2.0 * e[max(0, i - 10):i - 3].mean() and i - last > 45:
+            hits.append((i, e[i:i + 16].max(), e[max(0, i - 20):i - 3].mean() + 1e-9))
+            last = i
+            i += 36
+        i += 1
+    out = []
+    for j, (i, pk, bg) in enumerate(hits):
+        if 20 * np.log10(bg / pk) > clean or pk < 0.3 * top:
+            continue
+        a = max(0, i * h - int(pre * SR))
+        end = hits[j + 1][0] * h - int(0.02 * SR) if j + 1 < len(hits) else len(x)
+        y = x[a:min(a + int(length * SR), end)].copy()
+        if len(y) < 0.14 * SR:
+            continue
+        n = min(len(y), int(0.2 * SR))
+        r = np.sqrt((y[:n] ** 2).mean()) + 1e-9
+        y = y * min(db(-24.0) / r, 0.7 / (np.abs(y).max() + 1e-9))
+        y = y * fade_env(len(y), 0.004, min(0.12, len(y) / SR * 0.45))[:, None]
+        on = onset_time(y)
+        if on <= 0.045:                                        # (a late peak = two contacts in one slice)
+            out.append((y, on))
+    assert out, "no clean step in " + spec
+    _bank[key] = out
+    return out
 
 
 # ------------------------------------------------------------------ rooms (cheap convolution reverb)
@@ -280,10 +355,12 @@ for _s in range(1, 7):
     START[_s] = _acc
     _acc += LEN[_s]
 TOTAL_FRAMES = _acc
-# clips of the FilmCraft edit: (name, scene, first frame, last frame)  (scene-local, inclusive)
-CLIPS = [("01_0001-2160", 1, 1, 2160), ("02_0001-3400", 2, 1, 3400), ("02_3400-3600", 2, 3400, 3600),
-         ("03_0001-2400", 3, 1, 2400), ("04_0001-2880", 4, 1, 2880), ("05_0001-6000", 5, 1, 6000),
-         ("06_0001-1500", 6, 1, 1500), ("06_1500-1990", 6, 1500, 1990)]
+# clips of the edit (render/render 23.12): (file name, scene, first frame, last frame)  (scene-local, inclusive)
+CLIPS = [("01_China_Street", 1, 1, 2160), ("02_Onsen_Courtyard", 2, 1, 2000), ("02_part2000_2600", 2, 2001, 2600),
+         ("02_part2600-3600", 2, 2600, 3600), ("03_CableCar", 3, 1, 2400), ("04_Sledding", 4, 1, 2880),
+         ("05_SkiDescent", 5, 1, 6000), ("06_Market_Cafe", 6, 1, 1990)]
+# this clip starts with the last frame of the clip before it: its sound runs on without a stutter
+OVERLAP = {"02_part2600-3600": 1}
 
 
 def gt(scene, f):
@@ -303,6 +380,7 @@ class Mix:
         self.used = []            # every file spec used (validator)
         self.log = []
         self._last = {}
+        self.steps = []           # (scene, frame, surface, spec) of every single footstep
 
     # ---------- helpers
     def _put(self, bus, x, t):
@@ -400,9 +478,11 @@ class Mix:
     # ---------- one-shot / looped sfx
     def sfx_item(self, scene, spec, f, gain=0.0, pan=0.0, hp=None, lp=None, trim=None, ends=None, rate=1.0,
                  fi=0.004, fo=0.05, loop_to=None, sweep=None, duck=None, auto=None, norm="peak", delay=0.0,
-                 vary=0.0, xfade=1.0, reverse=False, center=None, verb=None, sync=False):
+                 vary=0.0, xfade=1.0, reverse=False, center=None, verb=None, sync=False, peak=None, pans=None):
         """sync=True (or a fraction 0.1-0.6): the first strong onset of the clip (after trim/rate) lands exactly on frame f
-        instead of the start of the file, so a hit with a lead-in (door, voice, tap) is in sync with the picture"""
+        instead of the start of the file, so a hit with a lead-in (door, voice, tap) is in sync with the picture.
+        peak=frame: the LOUDEST moment of the clip lands on the frame (a car passes, a whoosh flies by).
+        pans=[(frame, pan)]: the pan follows the picture"""
         spec = self.pick(spec)
         x = load(spec)
         self.used.append(spec)
@@ -424,6 +504,8 @@ class Mix:
             t0 = gt(scene, center) - len(x) / SR / 2.0
         if sync:
             t0 = gt(scene, f) + delay - onset_time(x, 0.3 if sync is True else float(sync))
+        if peak is not None:
+            t0 = gt(scene, peak) + delay - loudest_time(x)
         if hp or lp:
             x = filt(x, hp=hp, lp=lp)
         if norm == "rms":
@@ -436,7 +518,10 @@ class Mix:
             x = x * auto_env(len(x), [(gt(scene, ff) - t0, d) for ff, d in auto])[:, None]
         if verb:                                          # (room, wet dB): the tail may ring on past the end of the clip
             x = reverb(x, verb[0], verb[1])
-        if sweep is not None:
+        if pans:
+            pt = np.array([gt(scene, a) - t0 for a, _ in pans])
+            x = pan_apply(x, np.interp(np.arange(len(x)) / SR, pt, [b for _, b in pans]))
+        elif sweep is not None:
             pn = np.linspace(sweep[0], sweep[1], len(x))
             x = pan_apply(x, pn)
         elif pan:
@@ -446,6 +531,26 @@ class Mix:
             depth, hold = duck
             self.duck.append((t0, t0 + len(x) / SR + hold, depth))
         self.log.append(("sfx", scene, spec, round(t0, 2), round(t0 + len(x) / SR, 2)))
+
+    def step(self, scene, spec, f, gain=0.0, pan=0.0, rate=1.0, length=0.36, lp=None, hp=None, surface=""):
+        """ONE footstep: a clean single step of the recording(s) `spec`, its contact exactly on (sub)frame f"""
+        spec = self.pick(spec)
+        bank = step_bank(spec, length)
+        k = ("step", spec)
+        i = int(self.rng.integers(0, len(bank)))
+        if len(bank) > 1 and i == self._last.get(k):
+            i = (i + 1) % len(bank)
+        self._last[k] = i
+        rate = rate * (1.0 + float(self.rng.uniform(-0.05, 0.05)))
+        x = resample(bank[i][0], rate)
+        if hp or lp:
+            x = filt(x, hp=hp, lp=lp)
+        x = pan_apply(x * db(gain + float(self.rng.uniform(-1.5, 1.5))), np.full(len(x), pan, np.float32))
+        self.used.append(spec)
+        t0 = gt(scene, f) - bank[i][1] / rate
+        self._put(self.sfx, x, t0)
+        self.steps.append((scene, float(f), surface, spec))
+        self.log.append(("step", scene, spec, round(t0, 3), round(t0 + len(x) / SR, 2)))
 
     def duck_window(self, scene, f0, f1, depth, amb=False):
         """music (and, with amb=True, the ambience bed too) drops by `depth` dB between the frames"""
@@ -475,6 +580,7 @@ class Mix:
         if self.duck_amb:
             ambb = ambb * (10.0 ** (self.duck_env(self.duck_amb) / 20.0)).astype(np.float32)[:, None]
         mix = (music + ambb + sfxb)[:n_end]
+        mix = mix * fade_env(len(mix), 0.05, 1.3)[:, None]              # the film ends softly, not in the middle of a bang
         lu = loudness_lufs(mix)
         g = db(target_lufs - lu)
         mix = mix * g
@@ -491,3 +597,16 @@ class Mix:
         a = int(round((START[scene] + f0 - 1) / FPS * SR))
         n = int(round((f1 - f0 + 1) / FPS * SR))
         return arr[a:a + n]
+
+    def clip_audio(self, arr, name, scene, f0, f1):
+        """sound of one video file; a clip that repeats the last frame of the clip before it starts one frame later in the mix and
+        slides back into sync inside a 0.15 s crossfade (otherwise 1/24 s of sound would be heard twice at the join)"""
+        y = self.slice(arr, scene, f0, f1).copy()
+        k = OVERLAP.get(name)
+        if k:
+            z = self.slice(arr, scene, f0 + k, f1 + k)[: len(y)]
+            a, xf = int(0.3 * SR), int(0.15 * SR)
+            r = np.linspace(0, np.pi / 2, xf)[:, None].astype(np.float32)
+            y[a:a + xf] = z[a:a + xf] * np.cos(r) ** 2 + y[a:a + xf] * np.sin(r) ** 2
+            y[:a] = z[:a]
+        return y
