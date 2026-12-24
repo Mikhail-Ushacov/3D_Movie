@@ -92,6 +92,12 @@ def main():
     stage_and_swap(only)
 
 
+def picture_id(path):
+    """hash of the video stream only (packets copied, nothing decoded): the same picture with another sound gives the same id"""
+    r = subprocess.run([ml.ffmpeg_exe(), "-v", "error", "-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"], check=True, capture_output=True, text=True)
+    return r.stdout.strip()
+
+
 def stage_and_swap(only, swap_only=False):
     """New sound for the video files of the edit (VIDEO_DIR): the video stream is copied bit by bit, the names stay, so the edit project
     keeps its links.  Originals are kept once in BACKUP_DIR and are always the source of the picture.  A file that is open in another
@@ -106,6 +112,11 @@ def stage_and_swap(only, swap_only=False):
         name, sc, f0, f1 = c
         vid, b, n = (os.path.join(d, name + ".mp4") for d in (VIDEO_DIR, BACKUP_DIR, new))
         if not swap_only:
+            if os.path.exists(b) and picture_id(b) != picture_id(vid):     # the scene was rendered again: the new picture is the source from now on
+                k = 1
+                while os.path.exists(f"{b[:-4]}.old{k}.mp4"):
+                    k += 1
+                os.replace(b, f"{b[:-4]}.old{k}.mp4")
             if not os.path.exists(b):
                 shutil.copy2(vid, b + ".part")
                 os.replace(b + ".part", b)

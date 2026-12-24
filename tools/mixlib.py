@@ -436,7 +436,8 @@ class Mix:
             n_est = int(len(x) * 1.15) + SR
             tt = np.arange(n_est) / SR
             u = np.clip((tt - ta) / max(tb - ta, 1e-6), 0.0, 1.0)
-            rate = 1.0 - (1.0 - rmin) * np.sin(np.pi * u) ** 2
+            q = np.clip(np.minimum(u, 1.0 - u) / 0.22, 0.0, 1.0)              # ease in, hold the slow tempo, ease out
+            rate = 1.0 - (1.0 - rmin) * q * q * (3.0 - 2.0 * q)
             pos = np.concatenate([[0.0], np.cumsum(rate)[:-1]])
             k = int(np.searchsorted(pos, len(x) - 1))
             pos = pos[:k]

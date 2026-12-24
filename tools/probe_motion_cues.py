@@ -112,7 +112,7 @@ for sc in bpy.data.scenes:
 # ---- scene 4: sled
 sc = bpy.data.scenes["04_Sledding"]
 sled = sc.objects["S04_Hero_Sled"]
-fr, loc, yaw = series(sled, 600, 2230, 2)
+fr, loc, yaw = series(sled, 600, 2050, 2)
 a, c, s = air_and_carves(fr, loc, yaw, ground_bvh(sc.objects["Run_Slope"]))
 cues["04_Sledding"].update(air=a, carves=c, speed=s)
 
@@ -121,7 +121,7 @@ sc = bpy.data.scenes["05_SkiDescent"]
 bvh5 = ground_bvh(sc.objects["Mountain"])
 for who, nm in (("capy", "Rig_Capybara_S05"), ("pigeon", "Rig_Pigeon_S05")):
     o = sc.objects[nm]
-    fr, loc, yaw = series(o, 1300, 5340, 2)
+    fr, loc, yaw = series(o, 1300, 5220, 2)
     a, c, s = air_and_carves(fr, loc, yaw, bvh5)
     cues["05_SkiDescent"][who] = dict(air=a, carves=c, speed=s,
                                       z0=float(loc[0, 2]), z1=float(loc[-1, 2]))
