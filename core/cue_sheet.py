@@ -703,8 +703,9 @@ def scene6(m, cues):
     S = 6
     sc = "06_Market_Cafe"
     m.music_item(S, "music/06_market_cafe/07", at=1, to=690, fi=3.0, fo=6.0, lufs=-20, gain=-1)
-    m.music_item(S, "songs/Free/FREE_10", at=544, to=1990, src_in=155.1, fi=5.0, fo=3.5, lufs=-20, gain=1.0,
-                 auto=[(544, -2), (1000, 0), (1500, 1.0), (1826, 2.5), (1990, 0)])
+    m.music_item(S, "songs/Free/FREE_10", at=544, to=1990, src_in=155.1, fi=5.0, fo=1.2, lufs=-20, gain=1.0,
+                 auto=[(544, -2), (1000, 0), (1500, 1.0), (1826, 2.5), (1862, 3), (1900, 10), (1940, 12), (1990, 15)])     # the coda of the recording is very soft:
+    #                                                                                 lifted, so the music carries the last fireworks to the end
 
     m.amb_item(S, "ambience/04_market_cafe/08", 1, 1100, gain=-6, fi=2.0, fo=5.0, lp=7500)
     m.amb_item(S, "ambience/04_market_cafe/05", 1, 700, gain=-11, fi=2.0, fo=5.0, hp=200, lp=5000)

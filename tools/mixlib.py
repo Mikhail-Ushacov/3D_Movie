@@ -355,12 +355,11 @@ for _s in range(1, 7):
     START[_s] = _acc
     _acc += LEN[_s]
 TOTAL_FRAMES = _acc
-# clips of the edit (render/render 23.12): (file name, scene, first frame, last frame)  (scene-local, inclusive)
-CLIPS = [("01_China_Street", 1, 1, 2160), ("02_Onsen_Courtyard", 2, 1, 2000), ("02_part2000_2600", 2, 2001, 2600),
-         ("02_part2600-3600", 2, 2600, 3600), ("03_CableCar", 3, 1, 2400), ("04_Sledding", 4, 1, 2880),
+# clips of the edit (render/render 25.12): (file name, scene, first frame, last frame)  (scene-local, inclusive)
+CLIPS = [("01_China_Street", 1, 1, 2160), ("02_Onsen_Courtyard", 2, 1, 2000), ("02_part_2000-3600", 2, 2000, 3600), ("03_CableCar", 3, 1, 2400), ("04_Sledding", 4, 1, 2880),
          ("05_SkiDescent", 5, 1, 6000), ("06_Market_Cafe", 6, 1, 1990)]
 # this clip starts with the last frame of the clip before it: its sound runs on without a stutter
-OVERLAP = {"02_part2600-3600": 1}
+OVERLAP = {"02_part_2000-3600": 1}
 
 
 def gt(scene, f):

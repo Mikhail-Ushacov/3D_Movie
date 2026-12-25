@@ -1,4 +1,4 @@
-"""Build the film soundtrack from the real files in sounds/ and put it into the MP4 files of render/render 23.12.
+"""Build the film soundtrack from the real files in sounds/ and put it into the MP4 files of render/render 25.12.
 
     py -3 tools/mix_soundtrack.py                 # mix, write WAV/MP3 + stems, replace the audio in the MP4 clips
     py -3 tools/mix_soundtrack.py --no-mux        # only the audio files (render/audio/final/)
@@ -6,7 +6,7 @@
 
 Needs render/audio/motion_cues.json (blender -b film.blend --python tools/probe_motion_cues.py).
 Geometry of steps / cars / cameras: tools/audio_geometry.py.
-The cue sheet is core/cue_sheet.py.  Videos with the old sound are kept in render/_backup_23.12_old_sound/.
+The cue sheet is core/cue_sheet.py.  Videos with the old sound are kept in render/_backup_25.12_old_sound/.
 """
 import os
 import sys
@@ -24,8 +24,8 @@ sys.path.insert(0, ROOT)
 import mixlib as ml  # noqa: E402
 
 
-VIDEO_DIR = os.path.join(ROOT, "render", "render 23.12")
-BACKUP_DIR = os.path.join(ROOT, "render", "_backup_23.12_old_sound")
+VIDEO_DIR = os.path.join(ROOT, "render", "render 25.12")
+BACKUP_DIR = os.path.join(ROOT, "render", "_backup_25.12_old_sound")
 
 
 def write_wav(path, x):
@@ -37,7 +37,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-mux", action="store_true")
     ap.add_argument("--mux-only", action="store_true", help="put the WAVs that are already in render/audio/final into the MP4s")
-    ap.add_argument("--swap", action="store_true", help="only swap the staged MP4s in (render/_mp4_new -> render/render 23.12)")
+    ap.add_argument("--swap", action="store_true", help="only swap the staged MP4s in (render/_mp4_new -> render/render 25.12)")
     ap.add_argument("--scenes", default="")
     ap.add_argument("--target-lufs", type=float, default=-16.0)
     a = ap.parse_args()
