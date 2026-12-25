@@ -8,6 +8,7 @@
     py -3 render_film.py --scenes 4,5          # (re)render only these scenes' frames, then assemble
     py -3 render_film.py --scenes 5 --range 1480-1520   # only these frames of scene 5 (overwritten)
     py -3 render_film.py --assemble-only       # frames are already rendered, only build the MP4
+    py -3 render_film.py --check --scenes 3,4   # only report the ready / missing / damaged frames, render nothing
     py -3 render_film.py --no-resume           # delete old frames first
     py -3 render_film.py --blend other.blend --out D:/films/winter.mp4
 
@@ -22,6 +23,7 @@ import argparse
 import glob
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -44,6 +46,82 @@ def find_blender():
     return sorted(found)[-1]
 
 
+def frame_state(path, size):
+    """'ok', 'empty' (placeholder of an interrupted render) or 'broken' (cut off / wrong resolution)"""
+    try:
+        n = os.path.getsize(path)
+        if n == 0:
+            return "empty"
+        with open(path, "rb") as f:
+            head = f.read(24)
+            f.seek(max(0, n - 12))
+            tail = f.read()
+    except FileNotFoundError:
+        return "missing"
+    if path.endswith(".jpg"):
+        return "ok" if head[:2] == b"\xff\xd8" and tail.rstrip(b"\0")[-2:] == b"\xff\xd9" else "broken"
+    good = head[:8] == b"\x89PNG\r\n\x1a\n" and tail[4:8] == b"IEND" and struct.unpack(">II", head[16:24]) == size
+    return "ok" if good else "broken"
+
+
+def runs(nums, step):
+    """[1, 2, 3, 7] -> '1-3, 7'"""
+    out = []
+    for n in nums:
+        if out and n - out[-1][1] == step:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    txt = [f"{a}-{b}" if a != b else str(a) for a, b in out]
+    return ", ".join(txt[:8]) + (f" ... ({len(txt)} gaps)" if len(txt) > 8 else "")
+
+
+def check_frames(names, frames_dir, ext, size, step, blend, fix, frange=""):
+    """Look at the frames that are already on the disk before anything is rendered.  Blender skips every existing file, also the empty or cut-off
+    one of an interrupted render, so those are removed here (fix=True) and get rendered again.  Returns {scene number: frames still to render}."""
+    sys.path.insert(0, HERE)
+    from core import timing
+    todo = {}
+    t_blend = os.path.getmtime(blend) if os.path.exists(blend) else 0
+    print("[check] frames on the disk:", frames_dir)
+    for n in names:
+        sc = timing.SCENES_ORDER[n - 1]
+        d = os.path.join(frames_dir, sc)
+        lo, hi = 1, timing.SCENE_FRAMES[sc]
+        if frange:
+            x, _, y = frange.partition("-")
+            lo, hi = max(1, int(x)), min(hi, int(y or x))
+        want = [f for f in range(1, hi + 1, step) if f >= lo]
+        miss, bad, old = [], [], []
+        for f in want:
+            p = os.path.join(d, f"f_{f:04d}.{ext}")
+            st = frame_state(p, size)
+            if st in ("empty", "broken") and time.time() - os.path.getmtime(p) < 120:
+                print(f"[check] {p} was written just now, waiting: is another render running?")
+                while st in ("empty", "broken") and time.time() - os.path.getmtime(p) < 120:
+                    time.sleep(3)
+                    st = frame_state(p, size)
+                    if st == "missing":
+                        break
+            if st == "missing":
+                miss.append(f)
+            elif st != "ok":
+                bad.append(f)
+                if fix:
+                    os.remove(p)
+            elif os.path.getmtime(p) < t_blend:
+                old.append(f)
+        todo[n] = sorted(miss + bad)
+        print(f"[check] scene {n} {sc}: ready {len(want) - len(todo[n])}/{len(want)}, to render {len(todo[n])}" +
+              (f": {runs(todo[n], step)}" if todo[n] else ""))
+        if bad:
+            print(f"[check]    damaged frames {'removed, will be rendered again' if fix else 'found'}: {runs(bad, step)}")
+        if old:
+            print(f"[check]    WARNING: {len(old)} ready frames are OLDER than {os.path.basename(blend)} and may show the previous version: {runs(old, step)}\n"
+                  f"[check]    they are kept; to render them again: --scenes {n} --range FIRST-LAST")
+    return todo
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quality", choices=["draft", "preview", "final", "fast"], default="final")
@@ -54,6 +132,7 @@ def main():
     ap.add_argument("--workers", type=int, default=1, help="parallel Blender processes per scene (default 1; 2 is best on one GPU)")
     ap.add_argument("--step", type=int, default=1, help="render every n-th frame (preview look at 24/n fps)")
     ap.add_argument("--no-resume", action="store_true")
+    ap.add_argument("--check", action="store_true", help="only report which frames are ready, missing or damaged; nothing is changed or rendered")
     ap.add_argument("--assemble-only", action="store_true")
     a = ap.parse_args()
     if not os.path.exists(a.blend):
@@ -67,6 +146,26 @@ def main():
     if a.range:
         base += ["--range", a.range]
     names = [int(x) for x in a.scenes.split(",") if x.strip()] or list(range(1, 7))
+
+    size = (1920, 1080) if a.quality == "final" else (960, 540)
+    redo = a.range or a.no_resume                                # these render everything again: nothing on the disk is skipped
+    if a.check or not (redo or a.assemble_only):
+        todo = check_frames(names, frames_dir, ext, size, max(1, a.step), a.blend, fix=not a.check, frange=a.range)
+        if a.check:
+            return
+        done = [n for n in names if not todo[n]]
+        names = [n for n in names if todo[n]]
+        if done:
+            print("[check] complete, not rendered again: scenes", ",".join(map(str, done)))
+        if not names:
+            others = [n for n in range(1, 7) if n not in done]
+            left = check_frames(others, frames_dir, ext, size, max(1, a.step), a.blend, fix=False) if others else {}
+            if any(left.values()):
+                print("[render_film] nothing to render; MP4 not assembled (other scenes missing frames)")
+                return
+            a.assemble_only = True
+        elif done:
+            a.scenes = ",".join(map(str, names))
 
     if a.workers <= 1 or a.assemble_only:
         cmd = base + ["--scenes", a.scenes]
