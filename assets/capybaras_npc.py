@@ -384,6 +384,9 @@ _TONES = [((0.20, 0.095, 0.040), (0.62, 0.34, 0.13), (0.86, 0.58, 0.27)),
           ((0.24, 0.135, 0.070), (0.62, 0.38, 0.19), (0.85, 0.63, 0.36))]
 # warmer / browner, like the reference photos (rusty red-brown, not yellow)
 _TONES = [(d, (m[0] * 0.92, m[1] * 0.84, m[2] * 0.78), (tp[0] * 0.94, tp[1] * 0.85, tp[2] * 0.78)) for d, m, tp in _TONES]
+# Part of the names of the coat materials / node group: raise it with every change of the coat.  Materials are looked up by name, and an
+# update_scenes.py run kept the outdated coat of the .blend (a coarse noise under shells of another pattern) for that reason.
+COAT_V = "v3"
 _GEOM = {}
 import os as _os
 FUR_LEN_MM = float(_os.environ.get('CAPY_FUR_LEN', '12'))      # guard-hair length on the body (model mm)
@@ -432,20 +435,30 @@ def _mix(N, L, a, b, fac):
     return mx.outputs['Result']
 
 
-def _fur_pattern(N, L, tc):
+def _attr_vec(N, name):
+    a = N.new('ShaderNodeAttribute')
+    a.attribute_type = 'GEOMETRY'
+    a.attribute_name = name
+    return a.outputs['Vector']
+
+
+def _fur_pattern(N, L):
     """Procedural hair pattern shared by the coat and the shells: single hairs / locks / tufts / patches (fractal noises
-    stretched along the hair direction: along the back, swept down on flanks and rump, down on the legs)."""
+    stretched along the hair direction: along the back, swept down on flanks and rump, down on the legs).
+    The pattern is anchored to the skin: it reads the REST position / normal stored in the mesh (build_capy_mesh).  Texture
+    coordinates 'Object' / 'Normal' are those of the deformed body: the coat swam over it with every step, breath and head turn."""
+    rest_p, rest_n = _attr_vec(N, 'RestPos'), _attr_vec(N, 'RestNrm')
     fa = N.new('ShaderNodeAttribute')
     fa.attribute_type = 'GEOMETRY'
     fa.attribute_name = 'Flow'
     leg_w = fa.outputs['Alpha']                                    # 1 on the legs (hair runs down)
     nrm = N.new('ShaderNodeSeparateXYZ')
-    L.new(tc.outputs['Normal'], nrm.inputs['Vector'])               # object-space normal
+    L.new(rest_n, nrm.inputs['Vector'])
     flank_w = ramp_f(N, L, _math(N, L, 'ABSOLUTE', nrm.outputs['X']), 0.30, 0.80)   # flanks / rump: hair sweeps down
 
     def oriented(scale, detail, k, tilt_deg=0.0, axis='Y'):
         """noise whose features are k times longer along the streak axis (rotated by tilt about X first)"""
-        src = tc.outputs['Object']
+        src = rest_p
         if tilt_deg:
             r = N.new('ShaderNodeMapping')
             r.inputs['Rotation'].default_value = (math.radians(tilt_deg), 0.0, 0.0)
@@ -490,7 +503,7 @@ def _fur_pattern(N, L, tc):
     hair = fur_noise(4500.0, 0.0, 22.0)            # single hairs: thin needles along the flow
     hair2 = fur_noise(1700.0, 1.0, 12.0)           # thicker locks
     clump = fur_noise(420.0, 2.0, 6.0)             # tufts
-    patch = noise(tc.outputs['Object'], 55.0, 3.0)  # big irregular patches (sun-bleached / darker)
+    patch = noise(rest_p, 55.0, 3.0)  # big irregular patches (sun-bleached / darker)
     hs = ramp(hair, (0, 0, 0, 1), (1, 1, 1, 1), 0.25, 0.75)           # sharpen the hairs
     h_val = _math(N, L, 'ADD', _math(N, L, 'MULTIPLY', hs, 0.5), _math(N, L, 'MULTIPLY', hair2, 0.5))
     return ramp, noise, hair, hair2, clump, patch, h_val, hs
@@ -512,7 +525,7 @@ def _cute_fur_material(tone):
     DIRECTION (attribute 'Flow'), three scales (single hairs, clumps, patches), bump relief, dark under-coat showing
     between the clumps, sun-bleached golden tips on the up-facing parts, rusty red-brown flanks, backlit sheen.
     Zone colours (dark muzzle / feet / ears, buff underside, black nostrils and eyelids) as before."""
-    name = f"Mat_RealCapy_Fur_{tone % len(_TONES)}"
+    name = f"Mat_RealCapy_Fur_{COAT_V}_{tone % len(_TONES)}"
     m = bpy.data.materials.get(name)
     if m is not None:
         return m
@@ -523,7 +536,6 @@ def _cute_fur_material(tone):
     N.clear()
     out = N.new('ShaderNodeOutputMaterial')
     bsdf = N.new('ShaderNodeBsdfPrincipled')
-    tc = N.new('ShaderNodeTexCoord')
 
     def vmath(op, a, b=None, c=None):
         n = N.new('ShaderNodeVectorMath')
@@ -537,7 +549,7 @@ def _cute_fur_material(tone):
                 L.new(v, n.inputs[k])
         return n
 
-    ramp, noise, hair, hair2, clump, patch, h_val, hs = _fur_pattern(N, L, tc)
+    ramp, noise, hair, hair2, clump, patch, h_val, hs = _fur_pattern(N, L)
     # relief: hairs + locks + tufts
     height = _math(N, L, 'ADD', _math(N, L, 'ADD', _math(N, L, 'MULTIPLY', h_val, 0.55), _math(N, L, 'MULTIPLY', clump, 0.35)),
                    _math(N, L, 'MULTIPLY', patch, 0.1))
@@ -547,15 +559,14 @@ def _cute_fur_material(tone):
     gb = _math(N, L, 'ADD', _math(N, L, 'MULTIPLY', gb0, 0.8), 0.1)           # compressed: fine, not blotchy
     r1 = N.new('ShaderNodeValToRGB')
     el = r1.color_ramp.elements
-    el[0].position, el[0].color = 0.28, d_
+    el[0].position, el[0].color = 0.22, tuple(a_ + (b_ - a_) * 0.40 for a_, b_ in zip(d_, m_))     # (soft contrast: no dark speckles on the face)
     el[1].position, el[1].color = 0.78, t_
     e2 = el.new(0.46)
     e2.color = m_
     L.new(gb, r1.inputs['Fac'])
     col = r1.outputs['Color']
-    geo = N.new('ShaderNodeNewGeometry')
     sep_n = N.new('ShaderNodeSeparateXYZ')
-    L.new(geo.outputs['Normal'], sep_n.inputs['Vector'])
+    L.new(_attr_vec(N, 'RestNrm'), sep_n.inputs['Vector'])       # (rest pose: the bleached parts stay where they are when it moves)
     up = ramp(sep_n.outputs['Z'], (0, 0, 0, 1), (1, 1, 1, 1), 0.15, 0.95)       # 0 sideways .. 1 up
     bleach = _math(N, L, 'MULTIPLY', up,
                    ramp(patch, (0.25, 0.25, 0.25, 1), (1, 1, 1, 1), 0.25, 0.75))
@@ -593,13 +604,13 @@ def _cute_fur_material(tone):
 
 
 N_SHELLS = 4
-SHELL_MM = (1.0, 2.1, 3.3, 4.8)               # offset of the fuzz layers above the skin (model mm)
+SHELL_MM = (0.8, 1.6, 2.5, 3.5)               # offset of the fuzz layers above the skin (model mm)
 
 
 def _shell_material(tone, k):
     """Fuzz layer k (1..N_SHELLS): hairs of the coat pattern, dithered-transparent; the higher the layer the fewer,
     thinner hairs reach it (-> a soft fur silhouette and depth with no hair particles).  Cheap: no simulation."""
-    name = f"Mat_RealCapy_Shell_{tone % len(_TONES)}_{k}"
+    name = f"Mat_RealCapy_Shell_{COAT_V}_{tone % len(_TONES)}_{k}"
     m = bpy.data.materials.get(name)
     if m is not None:
         return m
@@ -610,8 +621,7 @@ def _shell_material(tone, k):
     N.clear()
     out = N.new('ShaderNodeOutputMaterial')
     bsdf = N.new('ShaderNodeBsdfPrincipled')
-    tc = N.new('ShaderNodeTexCoord')
-    ramp, noise, hair, hair2, clump, patch, h_val, hs = _fur_pattern(N, L, tc)
+    ramp, noise, hair, hair2, clump, patch, h_val, hs = _fur_pattern(N, L)
     u = k / float(N_SHELLS + 1)                                   # 0 .. 1 up the hair
     attr = N.new('ShaderNodeAttribute')
     attr.attribute_type = 'GEOMETRY'
@@ -626,7 +636,9 @@ def _shell_material(tone, k):
     L.new(_math(N, L, 'MULTIPLY', _math(N, L, 'MULTIPLY', sharp, bare), 0.95), bsdf.inputs['Alpha'])
     d_, m_, t_ = srgb_to_linear(dark), srgb_to_linear(mid), srgb_to_linear(tip)
     c = _mix(N, L, m_, t_, _math(N, L, 'ADD', u * 0.30, _math(N, L, 'MULTIPLY', h_val, 0.25)))     # sun-bleached tips
-    c = _mix(N, L, c, d_, _math(N, L, 'MULTIPLY', ramp_f(N, L, patch, 0.55, 0.75), 0.5))          # darker patches
+    c = _mix(N, L, c, d_, _math(N, L, 'MULTIPLY', ramp_f(N, L, patch, 0.50, 0.80), 0.20))         # darker patches
+    # the fuzz takes the tone of the skin below it (dark muzzle, feet): bright hairs over dark skin read as speckles
+    c = _mix(N, L, c, srgb_to_linear((0.22, 0.14, 0.09)), _math(N, L, 'MULTIPLY', sep.outputs['Red'], 0.92))
     L.new(c, bsdf.inputs['Base Color'])
     set_bsdf(bsdf, 'Roughness', 0.55)
     set_bsdf(bsdf, 'Specular IOR Level', 0.3)
@@ -644,7 +656,7 @@ def _shell_material(tone, k):
 
 def _shell_nodes(S):
     """Geometry Nodes: the body (material 0) copied N_SHELLS times, pushed out along the normals, one material each."""
-    name = f"CapyFurShells_{S * 1e6:.0f}"
+    name = f"CapyFurShells_{COAT_V}_{S * 1e6:.0f}"
     g = bpy.data.node_groups.get(name)
     if g is not None:
         return g
@@ -772,6 +784,16 @@ def _capy_template(pose, tone):
     return tpl
 
 
+def add_rest_attributes(mesh):
+    """rest position / normal per vertex: the coordinates of the coat pattern (they do not change when the rig deforms the mesh)"""
+    n = len(mesh.vertices)
+    for name, src in (("RestPos", mesh.vertices), ("RestNrm", mesh.vertex_normals)):
+        buf = np.empty(n * 3, np.float32)
+        src.foreach_get('co' if name == "RestPos" else 'vector', buf)
+        at = mesh.attributes.get(name) or mesh.attributes.new(name, 'FLOAT_VECTOR', 'POINT')
+        at.data.foreach_set('vector', buf)
+
+
 def build_capy_mesh(g, S, mesh_name, tone):
     """Body (zone colours + 'FurFlow' UV) + almond eyes, from capy_shape geometry `g` at S metres per model mm.
     Returns (mesh, n_body_verts); the eye vertices follow the body ones."""
@@ -828,6 +850,7 @@ def build_capy_mesh(g, S, mesh_name, tone):
     bm.free()
     mesh.polygons.foreach_set('use_smooth', [True] * len(mesh.polygons))
     mesh.update()
+    add_rest_attributes(mesh)
     mesh.materials.append(_cute_fur_material(tone))
     mesh.materials.append(_eye_material())
     mesh.materials.append(_hair_material(tone))
