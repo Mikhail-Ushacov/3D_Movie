@@ -38,6 +38,33 @@ def _prism_roof(bm, cx, cy, z0, half_w, half_l, rise, thick, mat_top, mat_under=
     return z0 + rise
 
 
+def _icing_eave(bm, x, y0, y1, z_top, z_low, mat, rng, thick=0.011, n_drips=8):
+    """Smooth royal icing over a straight roof edge along Y: a closed rounded band from z_top down to z_low with soft drips."""
+    span = y1 - y0
+    drips = [(y0 + span * (k + 0.5 + rng.uniform(-0.12, 0.12)) / n_drips, rng.uniform(0.012, 0.030), span / n_drips * rng.uniform(0.30, 0.38))
+             for k in range(n_drips)]
+    ny, m = 144, 16
+    rings = []
+    for i in range(ny + 1):
+        u = i / ny
+        y = y0 + span * u
+        end = math.sqrt(max(0.0, 1.0 - max(0.0, 1.0 - min(u, 1.0 - u) * span / 0.012) ** 2))          # rounded ends
+        end = max(0.05, end)
+        zl = z_low - sum(L * math.exp(-abs((y - yc) / w) ** 2.6) for yc, L, w in drips) * end
+        zc, hh = (z_top + zl) / 2.0, (z_top - zl) / 2.0
+        ring = []
+        for j in range(m):
+            a = 2 * math.pi * j / m
+            ca, sa = math.cos(a), math.sin(a)
+            ring.append(bm.verts.new((x + thick * end * math.copysign(abs(ca) ** 0.7, ca), y, zc + hh * math.copysign(abs(sa) ** 0.8, sa))))
+        rings.append(ring)
+    faces = [bm.faces.new([a[j], a[(j + 1) % m], b[(j + 1) % m], b[j]]) for a, b in zip(rings, rings[1:]) for j in range(m)]
+    faces += [bm.faces.new(rings[0][::-1]), bm.faces.new(rings[-1])]
+    for f in faces:
+        f.material_index = mat
+        f.smooth = True
+
+
 def _gumdrop(bm, p, r, mat, sq=0.75):
     ret = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r)
     for v in ret["verts"]:
@@ -163,8 +190,6 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
     z_r = _prism_roof(bm, 0.0, 0.0, H - 0.005, W / 2 + 0.05, D / 2 + 0.06, 0.20, 0.030, 6, 0)
     # white icing along the ridge and eaves
     _box_to_bm(bm, (0, 0, z_r + 0.004), (0.020, D + 0.14, 0.020), 1)
-    for sx in (-1, 1):
-        _limb(bm, (sx * (W / 2 + 0.05), -D / 2 - 0.06, H - 0.012), (sx * (W / 2 + 0.05), D / 2 + 0.06, H - 0.012), 0.010, 0.010, 1, segs=8)
     # roof candy tiles: oriented flat shingles on both slopes (biscuit shows between them)
     half_w = W / 2 + 0.05
     rise = 0.20
@@ -189,12 +214,10 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
                     v.co = base + y_ * (yk + lx) + t_ * ly + n_ * lz
                     for f in v.link_faces:
                         f.material_index = (7, 2, 3, 8, 9, 1)[(row * 2 + k) % 6]
-    # icing drips hanging along the eaves (front and back)
+    # icing along the eaves: one smooth piece per side with soft wide drips.  (Separate small faceted drips stuck into the roof edge
+    # glittered and flickered in the moving shots.)  It wraps the whole edge of the roof, so no other surface shows through it.
     for sx in (-1, 1):
-        for k in range(14):
-            y = -D / 2 - 0.045 + (D + 0.09) * (k + rng.uniform(0.2, 0.8)) / 14.0
-            L = rng.uniform(0.018, 0.042)
-            _sphere(bm, (sx * half_w, y, H - 0.018 - L * 0.4), (0.008, 0.008, L * 0.55), 1, 1)
+        _icing_eave(bm, sx * half_w, -D / 2 - 0.064, D / 2 + 0.064, H + 0.004, H - 0.044, 1, rng)
     # snow cap on the ridge (thin, sits ON the roof)
     for k in range(6):
         y = -D / 2 + (D) * (k + 0.5) / 6.0
@@ -250,7 +273,7 @@ def build_gingerbread_house(col, name, loc, rot_z=0.0, scale=1.0, seed=1):
         a = 2 * math.pi * k / 10
         _sphere(bm, (math.cos(a) * 0.29, math.sin(a) * 0.23, 0.006), (0.07, 0.06, 0.020), 10, 1)
     mats = [get_matte_material("Mat_GB_Biscuit", (0.50, 0.26, 0.10), rough=0.85, bump_str=0.5, noise_scale=300.0),
-            get_matte_material("Mat_GB_Icing", (0.97, 0.96, 0.94), rough=0.35, coat=0.3),
+            get_matte_material("Mat_GB_Icing", (0.97, 0.96, 0.94), rough=0.65),
             get_matte_material("Mat_Candy_Red", (0.85, 0.09, 0.09), rough=0.28, coat=0.5),
             get_matte_material("Mat_Candy_Green", (0.14, 0.62, 0.25), rough=0.28, coat=0.5),
             get_emissive_material("Mat_GB_WindowGlow", (1.0, 0.76, 0.34), strength=7.0),
@@ -478,9 +501,9 @@ def build_snowboard_capy(col, name, scale=1.0):
 
 def build_ski_pole(col, name, scale=1.0):
     bm = bmesh.new()
-    _limb(bm, (0, 0, 0), (0, 0, 0.08), 0.0016, 0.0016, 0, segs=5)
-    _limb(bm, (0, 0, 0.0), (0, 0, 0.012), 0.0042, 0.0004, 1, segs=6)
-    _sphere(bm, (0, 0, 0.082), (0.003, 0.003, 0.004), 2, 1)
+    _limb(bm, (0, 0, 0), (0, 0, 0.08), 0.0022, 0.0022, 0, segs=8)
+    _limb(bm, (0, 0, 0.006), (0, 0, 0.012), 0.0068, 0.0030, 1, segs=10)
+    _limb(bm, (0, 0, 0.068), (0, 0, 0.084), 0.0034, 0.0040, 2, segs=8)
     return _finish(col, bm, name, [get_matte_material("Mat_Pole", (0.15, 0.15, 0.18), rough=0.4, metallic=0.7),
                                    get_matte_material("Mat_Pole_Basket", (0.8, 0.1, 0.1), rough=0.6),
                                    get_matte_material("Mat_Pole_Grip", (0.1, 0.1, 0.1), rough=0.8)], scale=scale)

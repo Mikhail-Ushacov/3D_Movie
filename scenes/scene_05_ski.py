@@ -828,7 +828,7 @@ def build_tunnel_kicker(col, ground):
             u = abs(x) / w
             taper = 0.5 + 0.5 * math.cos(math.pi * u)
             grid[i, j] = (x, y, ground.z(x, y, default=0.0) + prof * taper + 0.004)
-    return _grid_mesh(col, "S5_Tunnel_Kicker", grid, get_snow_material())
+    return _grid_mesh(col, "S5_Tunnel_Kicker", grid, get_matte_material("Mat_S5_Tunnel_Snow", (0.66, 0.77, 0.92), rough=0.9))     # same snow as the tunnel around it
 
 
 def build_finish(col, ground):
@@ -939,7 +939,7 @@ def build_piste(col, ground):
             row, inside = [], []
             for uu in US:
                 c = q + side * (uu * hw)
-                v = bm.verts.new((c.x, c.y, ground.z(c.x, c.y, default=I['zs'][i]) + 0.004 + 0.0007 * I['rank']))
+                v = bm.verts.new((c.x, c.y, ground.z(c.x, c.y, default=I['zs'][i]) + (0.011 if abs(uu) > 0.96 else 0.004) + 0.0007 * I['rank']))      # the edge line sits higher: bumps of the snow cut it into dashes
                 row.append(v)
                 # inside the body of another (earlier or later) ribbon: this vertex must never carry an edge colour
                 ins = any(dist_to(o, c.x, c.y) < info[o]['hw'] * 0.80 for o in others)
@@ -1229,7 +1229,8 @@ def build_scene_05(hero_lib):
     _finish(col_env, bmr, "Rental_Rack", [wood_m], loc=(RACK[0], RACK[1], zr))
     board = build_snowboard_capy(col_life, "S05_Snowboard", scale=1.6)
     skis = build_ski_pair(col_life, "S05_Skis", scale=1.4, srgb=(0.92, 0.18, 0.12))
-    poles = [build_ski_pole(col_life, f"S05_Pole{t}", scale=1.05) for t in "LR"]
+    POLE_S = 1.05
+    poles = [build_ski_pole(col_life, f"S05_Pole{t}", scale=POLE_S) for t in "LR"]
     board.parent = rig_capy
     board.location = (0, 0, 0)
     board.rotation_euler = (0, 0, -math.pi / 2)
@@ -1469,7 +1470,7 @@ def build_scene_05(hero_lib):
     for t, pole in zip("LR", poles):
         bn = rig_pigeon.data.bones[f"wing_lower.{t}"]
         tail = Vector(bn.tail_local)
-        sc = pole.scale[0]
+        sc = POLE_S
         # held like a skier's poles: grip in the wing tip, the pole leans back at ~35 deg and its basket reaches the snow
         a_ = 0.075
         set_child_of_bone(pole, rig_pigeon, f"wing_lower.{t}", fit_loc=tuple(tail + Vector((0, 0.82 * a_, -0.57 * a_))),
@@ -1628,7 +1629,7 @@ def build_scene_05(hero_lib):
         for f_ in range(F_J0 + 6, F_G - 6, 12):
             kf_bone(rig_capy, b_, f_, rot=(-1.3 if (f_ // 12) % 2 else -0.2, 0.0, 0.0))
     # the gear: hidden on the feet at F_G, lying in front of them, then carried
-    gear = [(board, 1.6, F_G), (skis, 1.4, F_Gp)] + [(pl_, pl_.scale[0], F_Gp) for pl_ in poles]
+    gear = [(board, 1.6, F_G), (skis, 1.4, F_Gp)] + [(pl_, POLE_S, F_Gp) for pl_ in poles]       # (never read .scale back here: it may hold the hidden value, the poles then shrink on the way down)
     for o_, sc_, fg_ in gear:
         o_.scale = (sc_,) * 3
         kf_obj(o_, fg_ - 1, scale=(sc_,) * 3)
@@ -1736,7 +1737,7 @@ def build_scene_05(hero_lib):
     prev_end = [None]
     SOFT = 14                                     # frames over which a new shot glides out of the framing of the previous one
 
-    def shot(tag, f0, cam_keys, tgt_keys, lens=30, fstop=6, shake=0.003, seed=0, name=None, soft=True, lens_keys=None):
+    def shot(tag, f0, cam_keys, tgt_keys, lens=30, fstop=6, shake=0.003, seed=0, name=None, soft=True, lens_keys=None, step=2):
         """add_shot + soft cut: the first SOFT frames blend from where the previous camera stopped (position AND look-at point) into
         this shot's own path, so the picture never jumps between two framings (only when they are close; far cuts stay cuts)."""
         ck = [(f, Vector(p)) for f, p in cam_keys]
@@ -1767,7 +1768,7 @@ def build_scene_05(hero_lib):
                 ck, tk = ck2, tk2
         prev_end[0] = (_hermite_eval(ck, f1).copy(), _hermite_eval(tk, f1).copy())
         return add_shot(scene, col_cams, tag, f0, [(f, tuple(p)) for f, p in ck], [(f, tuple(p)) for f, p in tk], lens=lens, fstop=fstop,
-                        shake=shake, seed=seed, name=name or f"S05_{tag}", lens_keys=lens_keys, **K)
+                        shake=shake, seed=seed, name=name or f"S05_{tag}", lens_keys=lens_keys, step=step, **K)
 
     def cab_pt(f, dx=0.0, dy=0.0, dz=0.14):
         p, yaw, _ = cab_frame(0, f)
@@ -1780,7 +1781,7 @@ def build_scene_05(hero_lib):
     # it and the camera sank INTO the cabin (frames ~15-110).  The three cabin shots are therefore keyed cabin-relative, every 6 frames.
     ss_ = lambda x_: (lambda c_: c_ * c_ * (3 - 2 * c_))(max(0.0, min(1.0, x_)))
 
-    def cab_keys(f0, f1, off, step=6):
+    def cab_keys(f0, f1, off, step=1):          # every camera sample is a key: with wider steps the spline eased in and lagged behind the moving cabin for the first frames
         return [(f_, cab_pt(f_, *off(f_))) for f_ in sorted(set(list(range(f0, f1, step)) + [f1]))]
 
     def hermite_off(keys):
@@ -1833,19 +1834,19 @@ def build_scene_05(hero_lib):
     t1_fr1_ = sorted(set(list(range(1, 300, 2)) + [41, 45, 80, 85, 110, 195, 230, 270, 300]))
     cam01_ = shot("01_CabinFront", 1, [(f_, tuple(t1_cam1_world(f_))) for f_ in t1_fr1_], [(f_, tuple(t1_tgt1_world(f_))) for f_ in t1_fr1_],
                   lens=CAB_CLOSE_LENS, fstop=CAB_CLOSE_FSTOP, shake=0.0003, seed=51, name="S05_01_CabinFront")
-    add_camera_veil(col_cams, cam01_, "S05_Veil", CAB_VEIL_RGB, [(1, 1.0), (36, 1.0), (48, 0.0)])     # same flat red as the end of scene 4, gone before the camera leaves the wall
+    add_camera_veil(col_cams, cam01_, "S05_Veil", CAB_VEIL_RGB, [(1, 1.0), (36, 1.0), (48, 0.0)], dist=0.016)     # (close to the lens: no snowflake gets in front of it) same flat red as the end of scene 4, gone before the camera leaves the wall
     cam01_.data["wf_near"] = 0.012                    # starts 5.6 cm from the (animated) cabin wall: see clip_tune
     # ascent: every cut keeps the viewing direction (front of the cabin -> its west side -> out of the window towards the east -> the east side of the tower)
     # (cabin-relative from the very first frame: it starts exactly where shot 1 stopped and glides round the front corner to the west side)
     shot("02_OutsideSide", 301,
          cab_keys(301, 560, hermite_off([(301, (0.12, 0.60, 0.16)), (345, (-0.62, 0.66, 0.28)), (400, (-1.15, 0.30, 0.32)), (470, (-1.3, -0.3, 0.32)), (560, (-1.2, 0.5, 0.40))])),
          cab_keys(301, 560, hermite_off([(301, (0.0, -0.07, 0.07)), (345, (0.0, -0.03, 0.10)), (400, (0.0, 0.0, 0.14)), (470, (0.0, 0.0, 0.14)), (560, (0.0, 0.0, 0.14))])),
-         lens=30, fstop=6, seed=52, name="S05_02_OutsideSide", soft=False, lens_keys=[(301, 30.0), (400, 40.0), (560, 40.0)])
+         lens=30, fstop=6, seed=52, name="S05_02_OutsideSide", soft=False, step=1, lens_keys=[(301, 30.0), (400, 40.0), (560, 40.0)])
     # 3: from INSIDE the cabin (in front of the heroes, 4-5 cm clear of the front glass), looking back over them down the valley
     shot("03_Valley", 561,
          cab_keys(561, 780, hermite_off([(561, (0.0, 0.07, 0.14)), (700, (0.0, 0.08, 0.17)), (780, (0.0, 0.07, 0.14))])),
          cab_keys(561, 780, hermite_off([(561, (0.0, -0.6, -0.3)), (700, (-0.4, -1.0, -0.4)), (780, (-0.2, -0.8, -0.3))])),
-         lens=20, fstop=7, seed=53, name="S05_03_Valley", soft=False)
+         lens=20, fstop=7, seed=53, name="S05_03_Valley", soft=False, step=1)
     shot("04_TowerBelow", 781, [(781, cab_pt(781, 1.18, 2.0, -0.05)), (860, cab_pt(860, 1.18, 1.0, 0.0)), (945, cab_pt(945, 1.18, 0.0, 0.2))],
          [(781, cab_pt(781)), (860, cab_pt(860)), (945, cab_pt(945))], lens=32, fstop=6, seed=54, name="S05_04_TowerBelow", soft=False)
     # summit: the heroes leave through the west door, cross the deck, take the gear from the rack next to the start gate and carry it to the gate
@@ -1957,7 +1958,7 @@ def build_scene_05(hero_lib):
     fA, fB, fC, fD, fG = [pick_cut(n_, w_) for n_, w_ in cut_nom]
     fH0 = pick_cut(2680, 4)
     fB, fC = max(fB, fA + 200), max(fC, fB + 200)
-    follow('c', 1300, fA - 1, [(1300,) + R_, (tm(1450), 1.3, 0.9, 0.6, 28.0), (fA - 1,) + R_], 61)
+    follow('c', 1300, fA - 1, [(1300, 0.9, 0.20, 0.25, 30.0), (tm(1450), 1.3, 0.9, 0.6, 28.0), (fA - 1,) + R_], 61)      # starts closer to the line: it passes between the posts of the start gate
     follow('p', fA, fB - 1, [(fA,) + R_, (tm(1760),) + SIDE, (tm(1880), 1.8, 1.1, 0.8, 28.0), (fB - 1,) + R_], 62)
     follow('c', fB, fC - 1, [(fB,) + R_, (tm(2100), 0.5, 0.9, 0.08, 26.0), (tm(2230), 1.6, 1.5, 1.4, 26.0), (fC - 1,) + R_], 63)
     # the pigeon's hop (2565) is seen from the side; the cut to the capybara happens inside the same side framing, before its spin (2614)

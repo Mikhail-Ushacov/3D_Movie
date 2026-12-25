@@ -305,8 +305,10 @@ def pose_pigeon_ski(rig, frame, crouch=0.40, lean=0.28, push=0.0, spread=0.16, d
     kf_bone(rig, "leg.R", frame, rot=(-crouch * 0.55, 0.0, 0.0))
     kf_bone(rig, "foot.L", frame, rot=(crouch * 0.45, 0.0, 0.0))
     kf_bone(rig, "foot.R", frame, rot=(crouch * 0.45, 0.0, 0.0))
-    kf_bone(rig, "wing_upper.L", frame, rot=(0.55 * push, -spread, 0.0))
-    kf_bone(rig, "wing_upper.R", frame, rot=(0.55 * push, spread, 0.0))
+    # the swing stays between "basket just above the snow" and "pole trailing behind": a wider one drove the poles into the ground
+    swing = 0.10 + 0.27 * push if crouch > 0.0 else 0.55 * push
+    kf_bone(rig, "wing_upper.L", frame, rot=(swing, -spread, 0.0))
+    kf_bone(rig, "wing_upper.R", frame, rot=(swing, spread, 0.0))
 
 
 def pose_capybara_seated(rig, frame, lean=0.05, foot_tuck=0.45):

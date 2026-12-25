@@ -734,7 +734,7 @@ def build_scene_04(hero_lib):
     kf_obj(sled, F1 + 4, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
     kf_obj(sled, F_PUSH0, loc=tuple(launch), rot=(0.0, 0.0, 0.0))
     C.walk(404, 510, [(0.24, -0.64)])
-    CAPY_L = (0.0, -0.028, 0.0425)
+    CAPY_L = (0.0, -0.058, 0.0425)          # far enough forward that the feet of the pigeon (they reach y = -0.010) stay clear of the poncho
     PIG_L = (0.0, 0.043, 0.0425)
     _pk = {}
 
@@ -771,7 +771,7 @@ def build_scene_04(hero_lib):
         kf_bone(rig_capy, "arm.R", f, rot=(-0.5 * sm_(u), 0.0, 0.0))
     T0, T1 = CB0 + 12, CB0 + 62
     hop_ = lambda u0, u1, u: math.sin(math.pi * max(0.0, min(1.0, (u - u0) / (u1 - u0))))
-    p1 = Vector((launch.x + 0.15, launch.y - 0.020, cap_a.z))
+    p1 = Vector((launch.x + 0.15, launch.y - 0.050, cap_a.z))
     for f in range(T0, T1 + 1, 2):
         u = (f - T0) / float(T1 - T0)
         px_ = sm_(u / 0.25)
