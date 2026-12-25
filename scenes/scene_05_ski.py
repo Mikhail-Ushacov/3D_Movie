@@ -27,7 +27,7 @@ from core import animation
 from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop, pose_pigeon_ski
 from core.camera import add_shot
 from core.choreo import Actor
-from core.soften import soften_rig
+from core.soften import soften_rig, clear_bone_keys
 from core.fx import create_falling_snow_system, retime_snow, hide_snow_in_boxes, add_camera_veil
 from core.terrain import GroundSampler, heightfield, fbm, snow_drift
 from core import timing
@@ -37,7 +37,7 @@ from assets.props_extra import build_trail_flag, build_flying_bird, fly_bird, an
 from core.trails import build_trails
 from core.dusk import animate_world_dusk
 from assets.props_winter import (
-    build_chalet, build_lift_tower, build_gondola_cabin, build_ski_pair, build_snowboard, build_ski_pole, build_xmas_tree,
+    build_chalet, build_lift_tower, build_gondola_cabin, build_ski_pair, build_ski_pole, build_xmas_tree,
     build_trail_sign, build_snowboard_capy,
 )
 from assets.people import random_person
@@ -828,7 +828,7 @@ def build_tunnel_kicker(col, ground):
             u = abs(x) / w
             taper = 0.5 + 0.5 * math.cos(math.pi * u)
             grid[i, j] = (x, y, ground.z(x, y, default=0.0) + prof * taper + 0.004)
-    return _grid_mesh(col, "S5_Tunnel_Kicker", grid, get_matte_material("Mat_S5_Tunnel_Snow", (0.66, 0.77, 0.92), rough=0.9))     # same snow as the tunnel around it
+    return _grid_mesh(col, "S5_Tunnel_Kicker", grid, get_snow_material())
 
 
 def build_finish(col, ground):
@@ -1481,8 +1481,8 @@ def build_scene_05(hero_lib):
     GEAR_T = {"on": GEAR_ON, "take": dict(TAKE)}
 
     # ------------------------------------------------------------------ the descent
-    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2400, 3410, 5220
-    G_P, G_C = 4910, 4990                          # the pigeon, then the capybara ride through the finish gate
+    F_D0, F_T0, F_FORK, F_R, F_END = 1300, 1330, 2400, 3410, 5030      # (after the arch they ride ~50 % faster than before: the end was 5220, the gate 4910 / 4990)
+    G_P, G_C = 4795, 4845                          # the pigeon, then the capybara ride through the finish gate
     F_MC, F_MP = 3830, 3870                       # capybara / pigeon reach the junction: "the merge"
     # the run to the arch keeps the pace of the descent (it used to crawl there at half speed), only the jump itself is in slow motion (1/3)
     F_X, W_SLOW, VS = 4480, 90, 0.016             # the arch moment: centre frame, half-length of the slow motion, speed inside it (BU/frame)
@@ -1508,10 +1508,17 @@ def build_scene_05(hero_lib):
     Lc, Lp = cum_c[-1], cum_p[-1]
     print(f"[S05] capy: T0 {sT0c:.1f} A-end {sRc:.1f} junction {sJc:.1f} arch {s_cx:.1f} finish {s_gc:.1f} end {Lc:.1f}")
     print(f"[S05] pigeon: T0 {sT0p:.1f} B-end {sRp:.1f} junction {sJp:.1f} arch {s_px:.1f} finish {s_gp:.1f} end {Lp:.1f}")
+    def run_out(fg_, sg_, fe_, se_, T=80, tail=10):
+        """gate -> full speed -> an even braking to a standstill (it used to stop dead from half the speed in one frame)"""
+        fb = fe_ - tail - T
+        v_ = (se_ - sg_) / (fb - fg_ + T / 2.0)
+        sb = sg_ + v_ * (fb - fg_)
+        return [(fb + k, sb + v_ * (k - k * k / (2.0 * T))) for k in range(0, T, 8)] + [(fe_ - tail, se_), (fe_ + 60, se_)]
+
     cap_a = [(F_D0, 0.0), (F_T0, 0.0), (F_FORK, sT0c), (F_R, sRc), (F_MC, sJc), (F_X - W_SLOW, s_cx - VS * W_SLOW), (F_X + W_SLOW, s_cx + VS * W_SLOW),
-             (G_C, s_gc), (F_END, Lc)]
+             (G_C, s_gc)] + run_out(G_C, s_gc, F_END, Lc)
     pig_a = [(F_D0, 0.0), (F_T0 + 8, 0.0), (F_FORK, sT0p), (F_R - 60, sRp), (F_MP, sJp), (F_X - W_SLOW, s_px - VS * W_SLOW), (F_X + W_SLOW, s_px + VS * W_SLOW),
-             (G_P, s_gp), (F_END + 10, Lp)]
+             (G_P, s_gp)] + run_out(G_P, s_gp, F_END + 10, Lp)
     print(f"[S05] speeds BU/frame: capy J->arch {(s_cx - VS * W_SLOW - sJc) / (F_X - W_SLOW - F_MC):.3f}, arch->gate {(s_gc - s_cx - VS * W_SLOW) / (G_C - F_X - W_SLOW):.3f}, "
           f"run-out {(Lc - s_gc) / (F_END - G_C):.3f}; pigeon J->arch {(s_px - VS * W_SLOW - sJp) / (F_X - W_SLOW - F_MP):.3f}, arch->gate {(s_gp - s_px - VS * W_SLOW) / (G_P - F_X - W_SLOW):.3f}, "
           f"run-out {(Lp - s_gp) / (F_END + 10 - G_P):.3f}")
@@ -1612,24 +1619,37 @@ def build_scene_05(hero_lib):
     for lo_, hi_ in ((tm(2545), tm(2760)), (tm(2900), tm(3040)), (F_X - W_SLOW - 5, F_X + W_SLOW + 20)):
         _lift_into_surface(rig_capy, range(lo_, hi_ + 1), ground_r, ('Mountain', 'S5_Piste', 'S5_Kicker', 'S5_Tunnel_Kicker', 'S5_Arch'), cap_air)
         _lift_into_surface(rig_pigeon, range(lo_, hi_ + 1), ground_rp, ('Mountain', 'S5_Piste', 'S5_Kicker'), pig_air)
-    # ---- ending: joy hops on the gear, gear off, carried to the village (no more endless hopping in place)
-    SKI_DROP = -0.0187
-    F_J0, F_G, F_Gp, F_PK, F_W0, F_W1 = F_END + 14, F_END + 120, F_END + 152, F_END + 176, F_END + 222, last - 262
+    # ---- ending: joy hops on the gear, both jump off it (the gear stays lying on the snow), pick it up and carry it to the village
+    SKI_DROP = -0.0288                                # standing upright on the bindings (legs straight: lower than the riding stance)
+    F_J0, F_W0, F_W1 = F_END + 14, 5442, last - 262   # (the walk to the village starts where it always did: the edit of the film relies on it)
+    F_G, F_Gp, F_PK = 5158, 5222, 5396                # take-off of the capybara / the pigeon, end of the reunion
+    CROUCH, AIR, SETTLE = 10, 15, 16                  # frames of a hop: bend the knees / in the air / soft landing
+    F_POLE, PICK_C, PICK_P, T_LIFT = 5284, 5318, 5326, 34       # the poles go down on the skis; the gear is lifted into the arms
+    BACK_C, SIDE_P = 0.20, 0.17                       # how far they jump: the snowboarder back off the heel edge, the skier sideways off the skis
+    sm5 = lambda x_: (lambda c_: c_ * c_ * c_ * (c_ * (6 * c_ - 15) + 10))(max(0.0, min(1.0, x_)))
     pose_capybara_seated(rig_capy, F_J0, lean=0.0, foot_tuck=0.0)
     for b_ in ("arm.L", "arm.R"):
         kf_bone(rig_capy, b_, F_J0, rot=(0.0, 0.0, 0.0))
-    pose_pigeon_ski(rig_pigeon, F_J0, crouch=0.0, lean=0.0, push=0.0, spread=0.1)
-    C2 = Actor(rig_capy, "capy", (pc_end.x, pc_end.y), yaw_c, ground)
-    P2 = Actor(rig_pigeon, "pigeon", (pp_end.x, pp_end.y), poses_p[max(poses_p)][1][2], ground)
-    C2.idle(F_J0, F_G - 1, yaw=yaw_c, happy_hop=True)
-    P2.idle(F_J0, F_Gp - 1, yaw=yaw_p, turn_frames=26, excited_flap=True)
-    for f_, v_ in ((F_J0, SKI_DROP), (F_Gp - 1, SKI_DROP), (F_Gp, 0.0)):         # still on the skis until they come off
-        key_pigeon_root_drop(rig_pigeon, f_, v_)
+    pose_pigeon_ski(rig_pigeon, F_J0, crouch=0.0, lean=0.0, push=0.0, spread=0.1, drop=SKI_DROP)
+    # (they stand on the visible piste, which lies 5-8 mm above the mountain: with the mountain as the ground the skis lay buried in the snow)
+    class _OnGear:                                    # the long flat gear rests on the highest point under it
+        def __init__(self, up):
+            self.up = up
+
+        def z(self, x, y, default=0.0):
+            return ground_rp.z(x, y, default=default) + self.up
+
+    C2 = Actor(rig_capy, "capy", (pc_end.x, pc_end.y), yaw_c, _OnGear(0.0035))
+    P2 = Actor(rig_pigeon, "pigeon", (pp_end.x, pp_end.y), poses_p[max(poses_p)][1][2], _OnGear(0.0010))
+    C2.idle(F_J0, F_G - CROUCH, yaw=yaw_c, happy_hop=True)
+    P2.idle(F_J0, F_Gp - CROUCH, yaw=yaw_p, turn_frames=26, excited_flap=True)
+    for f_ in (F_J0, F_Gp - CROUCH):                  # still on the skis until the jump
+        key_pigeon_root_drop(rig_pigeon, f_, SKI_DROP)
     for b_ in ("arm.L", "arm.R"):
-        for f_ in range(F_J0 + 6, F_G - 6, 12):
+        for f_ in range(F_J0 + 6, F_G - CROUCH - 6, 12):
             kf_bone(rig_capy, b_, f_, rot=(-1.3 if (f_ // 12) % 2 else -0.2, 0.0, 0.0))
-    # the gear: hidden on the feet at F_G, lying in front of them, then carried
-    gear = [(board, 1.6, F_G), (skis, 1.4, F_Gp)] + [(pl_, POLE_S, F_Gp) for pl_ in poles]       # (never read .scale back here: it may hold the hidden value, the poles then shrink on the way down)
+    # the gear on the feet is swapped for the "final" copy at the take-off, at exactly the same place: from there on it lies still in the world
+    gear = [(board, 1.6, F_G), (skis, 1.4, F_Gp)] + [(pl_, POLE_S, F_POLE) for pl_ in poles]     # (never read .scale back here: it may hold the hidden value, the poles then shrink on the way down)
     for o_, sc_, fg_ in gear:
         o_.scale = (sc_,) * 3
         kf_obj(o_, fg_ - 1, scale=(sc_,) * 3)
@@ -1642,26 +1662,102 @@ def build_scene_05(hero_lib):
         kf_obj(o_, first, scale=(0.0001,) * 3, loc=(0, 0, 0), rot=(0, 0, 0))
         kf_obj(o_, fg_ - 1, scale=(0.0001,) * 3)
         kf_obj(o_, fg_, scale=(sc_,) * 3)
-    lay_b, carry_b = ((0.0, -0.20, 0.006), (0.0, 0.0, -math.pi / 2)), ((0.12, -0.03, 0.13), (-1.45, 0.0, 0.25))
-    lay_s, carry_s = ((0.0, -0.20, 0.004), (0.0, 0.0, 0.0)), ((-0.10, -0.03, 0.14), (-1.40, 0.0, -0.20))
-    for o_, lay, carry, fg_ in ((board_f, lay_b, carry_b, F_G), (skis_f, lay_s, carry_s, F_Gp)):
-        kf_obj(o_, fg_, loc=lay[0], rot=lay[1])
-        kf_obj(o_, F_PK, loc=lay[0], rot=lay[1])
-        kf_obj(o_, F_PK + 34, loc=carry[0], rot=carry[1])
+
+    def rig_mat(x, y, z, yaw):
+        return Matrix.Translation(Vector((x, y, z))) @ Matrix.Rotation(yaw, 4, 'Z')
+
+    def hop_off(A_, ob, fit, fg_, p1, yaw1, arc):
+        """The hero jumps from its gear to p1 (turning to yaw1).  ob is a child of the hero, fit its pose on the feet: it is keyed on every
+        frame so that it stays where it lies while the hero moves."""
+        x0, y0, yaw0 = A_.pos[0], A_.pos[1], A_.yaw
+        z0, z1 = A_.g.z(x0, y0, default=0.0), ground_rp.z(p1[0], p1[1], default=0.0)
+        W_ = rig_mat(x0, y0, z0, yaw0) @ fit
+        e_ = None
+        for f_ in range(fg_ - CROUCH, fg_ + AIR + SETTLE + 1):
+            u = max(0.0, min(1.0, (f_ - fg_) / float(AIR)))
+            eu = 0.85 * u + 0.15 * sm5(u)                                   # nearly constant speed over the ground while in the air
+            x, y, yw = x0 + (p1[0] - x0) * eu, y0 + (p1[1] - y0) * eu, yaw0 + (yaw1 - yaw0) * sm5(u)
+            z = z0 + (z1 - z0) * eu + arc * 4.0 * u * (1.0 - u)
+            kf_obj(A_.rig, f_, loc=(x, y, z), rot=(0.0, 0.0, yw))
+            if f_ >= fg_:
+                Lm = rig_mat(x, y, z, yw).inverted() @ W_
+                e_ = Lm.to_euler('XYZ', e_) if e_ is not None else Lm.to_euler('XYZ')
+                kf_obj(ob, f_, loc=tuple(Lm.translation), rot=(e_.x, e_.y, e_.z))
+        A_.pos, A_.yaw, A_.g = (p1[0], p1[1], 0.0), yaw1, ground_rp
+        return tuple(Lm.translation), (e_.x, e_.y, e_.z)
+
+    bk = Vector((-math.sin(C2.yaw), math.cos(C2.yaw)))                      # behind the capybara
+    lay_b = hop_off(C2, board_f, Matrix.Rotation(-math.pi / 2, 4, 'Z'), F_G, (C2.pos[0] + bk.x * BACK_C, C2.pos[1] + bk.y * BACK_C), C2.yaw, 0.060)
+    # the pigeon jumps uphill off the skis and turns to them: it lands facing the skis and the village
+    lay_s = hop_off(P2, skis_f, Matrix.Identity(4), F_Gp, (P2.pos[0], P2.pos[1] + SIDE_P), 0.0, 0.070)
+    # body language of the two jumps
+    for f_, by, arm, ft, sq in ((F_G - CROUCH, 0.0, 0.0, 0.0, 1.0), (F_G - 3, 0.24, 0.5, 0.0, 0.90), (F_G + 3, -0.10, -1.5, 0.35, 1.05), (F_G + 9, 0.0, -1.7, 0.45, 1.03),
+                                (F_G + AIR, 0.10, -0.9, 0.0, 1.0), (F_G + AIR + 4, 0.26, -0.2, 0.0, 0.88), (F_G + AIR + SETTLE, 0.0, 0.0, 0.0, 1.0)):
+        kf_bone(rig_capy, "body", f_, rot=(by, 0.0, 0.0), scale=(1.0, 1.0, sq))
+        for t_ in "LR":
+            kf_bone(rig_capy, f"arm.{t_}", f_, rot=(arm, 0.0, 0.0))
+            kf_bone(rig_capy, f"foot.{t_}", f_, rot=(-ft, 0.0, 0.0))
+    for f_, cr, ln, wg, tk, dr in ((F_Gp - CROUCH, 0.0, 0.0, 0.10, 0.0, SKI_DROP), (F_Gp - 3, 0.9, 0.30, 0.25, 0.0, SKI_DROP), (F_Gp + 3, 0.0, 0.05, 0.95, 0.25, -0.020),
+                                   (F_Gp + 7, 0.0, 0.0, 0.45, 0.55, -0.008), (F_Gp + 11, 0.0, 0.05, 0.95, 0.30, 0.0), (F_Gp + AIR, 0.1, 0.10, 0.60, 0.0, 0.0),
+                                   (F_Gp + AIR + 4, 0.7, 0.28, 0.35, 0.0, 0.0), (F_Gp + AIR + SETTLE, 0.0, 0.0, 0.05, 0.0, 0.0)):
+        pose_pigeon_ski(rig_pigeon, f_, crouch=cr, lean=ln, push=0.0, spread=wg, drop=dr)
+        for t_ in "LR":
+            kf_bone(rig_pigeon, f"leg.{t_}", f_, rot=(-cr * 0.55 - tk, 0.0, 0.0))
     timing.add_event("gear_toss", F_G, dur=36)
     timing.add_event("gear_toss", F_Gp, dur=36)
-    # pose reset (standing on the snow) and turning towards the village (-Y)
-    C2.idle(F_G, F_PK, yaw=yaw_c)
-    P2.idle(F_Gp, F_PK, yaw=P2.yaw, head_pitch=0.0)
-    for f_ in (F_G, F_PK):
-        pose_capybara_seated(rig_capy, f_, lean=0.0, foot_tuck=0.0)
-        kf_bone(rig_capy, "arm.L", f_, rot=(0.0, 0.0, 0.0))
-        kf_bone(rig_capy, "arm.R", f_, rot=(0.0, 0.0, 0.0))
-    for f_ in (F_Gp, F_PK):
-        pose_pigeon_ski(rig_pigeon, f_, crouch=0.0, lean=0.0, push=0.0, spread=0.05, drop=0.0)
-        key_pigeon_root_drop(rig_pigeon, f_, 0.0)
-    C2.idle(F_PK + 1, F_W0 - 1, yaw=0.0, turn_frames=30)
-    P2.idle(F_PK + 1, F_W0 - 1, yaw=0.0, turn_frames=30)
+    timing.add_event("land", F_G + AIR, dur=10)
+    timing.add_event("land", F_Gp + AIR, dur=10)
+    # they stand behind the gear, bend down and lift it into their arms (the pigeon first lays the poles on the skis)
+    C2.idle(F_G + AIR + SETTLE + 1, PICK_C + T_LIFT + 2, yaw=C2.yaw, head_pitch=0.10)
+    P2.idle(F_Gp + AIR + SETTLE + 1, PICK_P + T_LIFT + 2, yaw=0.0, head_pitch=0.10)
+    clear_bone_keys(rig_capy, ("arm.L", "arm.R", "body", "head"), PICK_C - 14, PICK_C + T_LIFT + 1)
+    clear_bone_keys(rig_pigeon, ("wing_upper.L", "wing_upper.R", "chest", "head"), F_POLE - 16, PICK_P + T_LIFT + 1)
+    for f_, v_ in ((PICK_C - 14, 0.0), (PICK_C - 1, 1.0), (PICK_C + 5, 1.0), (PICK_C + T_LIFT, 0.30)):
+        kf_bone(rig_capy, "body", f_, rot=(0.30 * v_ if v_ != 0.30 else 0.0, 0.0, 0.0))
+        kf_bone(rig_capy, "head", f_, rot=(0.10 + 0.15 * v_, 0.0, 0.0))
+        for t_ in "LR":
+            kf_bone(rig_capy, f"arm.{t_}", f_, rot=(-1.3 * v_, 0.0, 0.0))
+    for f_, v_ in ((F_POLE - 16, 0.0), (F_POLE - 2, 0.9), (F_POLE + 12, 1.0), (PICK_P + 5, 1.0), (PICK_P + T_LIFT, 0.35)):
+        kf_bone(rig_pigeon, "chest", f_, rot=(0.28 * v_ if v_ != 0.35 else 0.0, 0.0, 0.0))
+        kf_bone(rig_pigeon, "head", f_, rot=(0.10 + 0.30 * v_, 0.0, 0.0))
+        kf_bone(rig_pigeon, "wing_upper.L", f_, rot=(0.9 * v_, -0.05 - 0.12 * v_, 0.0))
+        kf_bone(rig_pigeon, "wing_upper.R", f_, rot=(0.9 * v_, 0.05 + 0.12 * v_, 0.0))
+    carry_b, carry_s = ((0.12, -0.03, 0.13), (-1.45, 0.0, 0.25)), ((-0.10, -0.03, 0.14), (-1.40, 0.0, -0.20))
+    for o_, lay, carry, fp_ in ((board_f, lay_b, carry_b, PICK_C), (skis_f, lay_s, carry_s, PICK_P)):
+        q0 = Euler(lay[1], 'XYZ').to_quaternion()
+        q1 = Euler(carry[1], 'XYZ').to_quaternion()
+        kf_obj(o_, fp_, loc=lay[0], rot=lay[1])
+        e_ = Euler(lay[1], 'XYZ')
+        for k_ in range(2, T_LIFT + 1, 2):
+            u = sm5(k_ / float(T_LIFT))
+            e_ = q0.slerp(q1, u).to_euler('XYZ', e_)
+            kf_obj(o_, fp_ + k_, loc=tuple(Vector(lay[0]).lerp(Vector(carry[0]), u) + Vector((0.0, -0.03, 0.02)) * math.sin(math.pi * u)), rot=(e_.x, e_.y, e_.z))
+    # the poles leave the wings, are laid along the skis and are carried away together with them (they used to vanish)
+    scene.frame_set(timing.T(F_POLE - 1))
+    bpy.context.view_layer.update()
+    for t_, pl_ in zip("LR", poles):
+        pf_ = bpy.data.objects.new(f"S05_Pole{t_}_Final", pl_.data)
+        col_life.objects.link(pf_)
+        pf_.parent = skis_f
+        M_w = pl_.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.copy()          # where the wing holds it
+        W_s = rig_mat(P2.pos[0], P2.pos[1], P2.g.z(P2.pos[0], P2.pos[1], default=0.0), P2.yaw) @ Matrix.LocRotScale(Vector(lay_s[0]), Euler(lay_s[1], 'XYZ'), Vector((1.4,) * 3))
+        L0 = W_s.inverted() @ M_w
+        l0, q0 = L0.translation.copy(), L0.to_quaternion()
+        l1, q1 = Vector((-0.0125 if t_ == "L" else 0.0125, 0.050, 0.0190)), Euler((math.pi / 2, 0.0, 0.0)).to_quaternion()
+        sp_ = POLE_S / 1.4
+        kf_obj(pf_, first, scale=(0.0001,) * 3, loc=(0, 0, 0), rot=(0, 0, 0))
+        kf_obj(pf_, F_POLE - 1, scale=(0.0001,) * 3)
+        kf_obj(pf_, F_POLE, scale=(sp_,) * 3)
+        e_ = None
+        for k_ in range(0, 19):
+            u = sm5(k_ / 18.0)
+            q_ = q0.slerp(q1, u)
+            e_ = q_.to_euler('XYZ', e_) if e_ is not None else q_.to_euler('XYZ')
+            kf_obj(pf_, F_POLE + k_, loc=tuple(l0.lerp(l1, u) + Vector((0, 0, 0.02 * math.sin(math.pi * u)))), rot=(e_.x, e_.y, e_.z))
+    scene.frame_set(timing.T(first))
+    # turning towards the village (-Y) with the gear in the arms
+    C2.idle(PICK_C + T_LIFT + 3, F_W0 - 1, yaw=0.0, turn_frames=40)
+    P2.idle(PICK_P + T_LIFT + 3, F_W0 - 1, yaw=0.0, turn_frames=30)
     VILLAGE = (0.0, -144.9 - VSH)
     for A_, vx in ((C2, 0.45), (P2, -0.45)):             # they finished side by side (capybara east): walk on without crossing
         pts_w = [(VILLAGE[0] + vx, VILLAGE[1])]

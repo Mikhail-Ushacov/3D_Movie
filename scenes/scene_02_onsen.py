@@ -336,16 +336,25 @@ def build_scene_02(hero_lib):
     timing.add_event("shoji", 285, dur=36)
     timing.add_event("splash", 565, dur=60)
     timing.add_event("capy", 1030, dur=48)
-    pig.idle(471, 560, yaw=pig.face(POOL_C), head_pitch=0.14)
-    cap.idle(481, 560, yaw=cap.face(POOL_C), head_pitch=0.16)
-    pig.idle(561, 880, yaw=pig.face(POOL_C), head_pitch=0.16, head_yaw_amp=0.30)
-    cap.idle(561, 880, yaw=cap.face(POOL_C), head_pitch=0.18, happy_hop=False)
+    pig.idle(471, 560, yaw=pig.face(POOL_C), turn_frames=32, head_pitch=0.14)
+    cap.idle(481, 560, yaw=cap.face(POOL_C), turn_frames=32, head_pitch=0.16)
+    # (they turn round on the spot in ~1.7 s before they set off: the walk itself would swing them round within a few frames)
+    TURN_P, TURN_C = 838, 846
+    pig.idle(561, TURN_P - 1, yaw=pig.face(POOL_C), head_pitch=0.16, head_yaw_amp=0.30)
+    cap.idle(561, TURN_C - 1, yaw=cap.face(POOL_C), head_pitch=0.18, happy_hop=False)
+    pig.idle(TURN_P, 880, yaw=pig.face((2.02, 0.66)), turn_frames=36, head_pitch=0.06, head_yaw_amp=0.10)
+    cap.idle(TURN_C, 890, yaw=cap.face((2.22, 0.72)), turn_frames=38, head_pitch=0.08)
+    for rig, f0_, bl, br in ((rig_pigeon, TURN_P, "leg.L", "leg.R"), (rig_capy, TURN_C, "foot.L", "foot.R")):      # little steps while turning
+        for k in range(0, 37, 2):
+            a_ = 0.22 * math.sin(math.pi * k / 36.0) * math.sin(2.0 * math.pi * k / 12.0)
+            kf_bone(rig, bl, f0_ + k, rot=(a_, 0.0, 0.0))
+            kf_bone(rig, br, f0_ + k, rot=(-a_, 0.0, 0.0))
     # to the bonsai garden: meet the wise capybara
-    pig.walk(881, 1010, [(2.02, 0.66), (2.04, 0.92)])
-    cap.walk(891, 1020, [(2.22, 0.72), (2.08, 1.08)])
+    pig.walk(881, 1010, [(2.02, 0.66), (2.04, 0.92)], start_yaw=pig.yaw)
+    cap.walk(891, 1020, [(2.22, 0.72), (2.08, 1.08)], start_yaw=cap.yaw)
     timing.add_event("steps", 881, dur=140)
-    pig.idle(1011, 1140, yaw=pig.face(BIG_POS), head_pitch=0.08)
-    cap.idle(1021, 1140, yaw=cap.face(BIG_POS), head_pitch=0.10)
+    pig.idle(1011, 1140, yaw=pig.face(BIG_POS), turn_frames=28, head_pitch=0.08)
+    cap.idle(1021, 1140, yaw=cap.face(BIG_POS), turn_frames=36, head_pitch=0.10)
     # (during the fly-over they simply stand, dressed; positions for the photo come later)
     pig.idle(1141, 2479, yaw=pig.face(BIG_POS), head_pitch=0.05, excited_flap=False)
     cap.idle(1141, 2479, yaw=cap.face(BIG_POS), head_pitch=0.06)
@@ -376,11 +385,11 @@ def build_scene_02(hero_lib):
         kf_bone(rig_small, "arm.L", f, rot=(v, 0.0, 0.0))
     # the group (big wise one, the hero capybara and the pigeon) gathers in front of the lens
     GROUP = {"pig": (2.05, 0.98), "cap": (2.08, 1.25), "big": BIG_POS}
-    pig.walk(2480, 2540, [GROUP["pig"]])
-    cap.walk(2480, 2540, [GROUP["cap"]])
+    pig.walk(2480, 2540, [GROUP["pig"]], start_yaw=pig.yaw)
+    cap.walk(2480, 2540, [GROUP["cap"]], start_yaw=cap.yaw)
     yaw_cam = yaw_for_neg_y(-1.0, 0.0)
-    pig.idle(2541, 2870, yaw=yaw_cam, head_pitch=0.0, head_yaw_amp=0.0)
-    cap.idle(2541, 2870, yaw=yaw_cam, head_pitch=0.0)
+    pig.idle(2541, 2870, yaw=yaw_cam, turn_frames=32, head_pitch=0.0, head_yaw_amp=0.0)
+    cap.idle(2541, 2870, yaw=yaw_cam, turn_frames=32, head_pitch=0.0)
     # timer LED blinking faster, then FLASH
     led_mat = tri["led"].data.materials[0]
     FLASH = 2871
@@ -419,8 +428,8 @@ def build_scene_02(hero_lib):
     cap.idle(2871, CHEER - 1, yaw=yaw_cam, head_pitch=0.0)
     cap.idle(CHEER, 3140, yaw=yaw_cam, head_pitch=0.0, happy_hop=True)
     # then they all gather round to look at the photo on the camera, final calm
-    pig.walk(3141, 3230, [(1.78, 1.10)])
-    cap.walk(3141, 3240, [(1.74, 1.30)])
+    pig.walk(3141, 3230, [(1.78, 1.10)], start_yaw=pig.yaw)
+    cap.walk(3141, 3240, [(1.74, 1.30)], start_yaw=cap.yaw)
     yaw_t = yaw_for_neg_y(CAM_FRONT[0] - 1.7, CAM_FRONT[1] - 1.2)
     pig.idle(3231, last, yaw=yaw_t, head_pitch=0.12)
     cap.idle(3241, last, yaw=yaw_t, head_pitch=0.12)
@@ -502,8 +511,10 @@ def build_scene_02(hero_lib):
              [(561, (1.05, -1.15, 0.42)), (650, (1.12, -0.25, 0.40)), (740, (1.25, 0.42, 0.36))],
              [(561, (2.15, -0.5, 0.06)), (740, (2.2, -0.55, 0.06))],
              lens=24.0, fstop=6.0, seed=4, **S)
+    # this camera glides along the veranda of the bath house BEHIND its red railing (y -1.30, posts every 0.175): it looks through between the two
+    # bars and the red posts pass by in the picture; it must never run in the plane of the railing itself (red flashes)
     add_shot(scene, col_cams, "05_BatherCloseup", 741,
-             [(741, (1.80, -1.22, 0.10)), (800, (2.10, -1.22, 0.10)), (860, (2.45, -1.20, 0.10))],
+             [(741, (1.80, -1.41, 0.090)), (800, (2.10, -1.41, 0.090)), (860, (2.45, -1.41, 0.090))],
              [(741, (2.0, -0.55, 0.045)), (860, (2.35, -0.45, 0.045))],
              lens=30.0, fstop=4.5, seed=5, **S)
     add_shot(scene, col_cams, "06_HeroesWatch", 861,

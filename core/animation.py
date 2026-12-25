@@ -113,6 +113,7 @@ def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_f
     frames = list(range(int(f_start), int(f_end) + 1, step))
     if frames[-1] != int(f_end):
         frames.append(int(f_end))
+    lim = 0.12 if start_yaw is not None else 0.35
     last_yaw = start_yaw           # (given: the first steps turn from the previous heading instead of snapping)
     last = None
     for f in frames:
@@ -131,7 +132,7 @@ def _walk(rig, f_start, f_end, waypoints, stride_len, ground, ground_off, pose_f
             while yaw - last_yaw < -math.pi:
                 yaw += 2.0 * math.pi
             # limit turn rate so the body swings round instead of snapping
-            yaw = last_yaw + max(-0.35, min(0.35, yaw - last_yaw))
+            yaw = last_yaw + max(-lim, min(lim, yaw - last_yaw))
         last_yaw = yaw
         phase = (s / stride_len) * 2.0 * math.pi
         z = (ground.z(p.x, p.y, default=p.z) + ground_off) if ground is not None else p.z

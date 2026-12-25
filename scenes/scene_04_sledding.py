@@ -829,6 +829,7 @@ def build_scene_04(hero_lib):
                 if F_PUSH0 - 85 <= kps_[i_].co.x < F_PUSH0:
                     kps_.remove(kps_[i_])
             fc.update()
+    set_key_interp('BEZIER')                    # (the constraint keys above leave 'CONSTANT' behind: the pigeon then ran in steps, one jump every 2nd frame)
     for f in range(F_PUSH0 - 80, F_PUSH0, 6):
         kf_obj(rig_pigeon, f, loc=(pp0.x, pp0.y, zat(pp0.x, pp0.y)), rot=(0.0, 0.0, yw0))
     dist_ = 0.0
@@ -869,7 +870,9 @@ def build_scene_04(hero_lib):
         ev_.to_mesh_clear()
         _dz.append((f, gap - 0.0015 if gap < 9.0 else 0.0))
     slope.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
-    _sm = [sum(d for _, d in _dz[max(0, i - 1):i + 2]) / len(_dz[max(0, i - 1):i + 2]) for i in range(len(_dz))]
+    _sm = [min(d for _, d in _dz[max(0, i - 3):i + 4]) for i in range(len(_dz))]                 # lowest foot of the step: no foot sinks in ...
+    for _ in range(3):                                                                              # ... and the correction itself is smooth (no jitter)
+        _sm = [sum(_sm[max(0, i - 3):i + 4]) / len(_sm[max(0, i - 3):i + 4]) for i in range(len(_sm))]
     for f, dzf in zip([d[0] for d in _dz], _sm):
         scene.frame_set(timing.T(f))
         cur = rig_pigeon.location.copy()
@@ -974,22 +977,25 @@ def build_scene_04(hero_lib):
             o_.scale = (0.0001,) * 3
             cleared += 1
     print(f"[S04] trees cleared (under the cabins / at the towers / at the station): {cleared}")
-    def dismount(rig, f_d, w, e, to, f_land, arc=0.05):
+    def dismount(rig, f_d, w, e, to, f_land, arc=0.05, fwd=0.0):
+        """hop off to the side: first up and over the edge of the sled, only then down (a plain arc cut through the deck and the runner)"""
         kf_constraint(rig, "RideSled", f_d - 1, 1.0)
         kf_constraint(rig, "RideSled", f_d, 0.0)
+        set_key_interp('BEZIER')                # (the constraint keys leave 'CONSTANT' behind)
         kf_obj(rig, f_d, loc=tuple(w), rot=(0, 0, e.z))
         for k in range(0, f_land - f_d + 1, 2):
             u = k / float(f_land - f_d)
-            ee = u * u * (3 - 2 * u)
-            pos = w.lerp(Vector(to), ee) + Vector((0, 0, math.sin(math.pi * ee) * arc))
+            ex, ez = sm_(u / 0.72), sm_((u - 0.42) / 0.58)
+            pos = Vector((w.x + (to[0] - w.x) * ex, w.y + (to[1] - w.y) * ex, w.z + (to[2] - w.z) * ez + arc * sm_(u / 0.30) * (1.0 - ez))) + ahead * (fwd * sm_(u / 0.16) * (1.0 - ez))      # (fwd: the tail clears the handle)
             kf_obj(rig, f_d + k, loc=tuple(pos), rot=(0, 0, e.z))
     side = Vector((M_end.col[0][0], M_end.col[0][1], 0.0)).normalized()          # the sled's right
-    cap_land = sled_end - side * 0.13
-    pig_land = sled_end + side * 0.13 + Vector((0, 0.05, 0))
+    ahead = Vector((-M_end.col[1][0], -M_end.col[1][1], 0.0)).normalized()       # its front
+    cap_land = sled_end - side * 0.17
+    pig_land = sled_end + side * 0.16 + Vector((0, 0.05, 0))
     cap_land.z = zs(cap_land.x, cap_land.y)
     pig_land.z = zs(pig_land.x, pig_land.y)
     dismount(rig_capy, E0 + 20, wc, ec, cap_land, E0 + 50, 0.05)
-    dismount(rig_pigeon, E0 + 34, wp, ep, pig_land, E0 + 64, 0.07)
+    dismount(rig_pigeon, E0 + 34, wp, ep, pig_land, E0 + 64, 0.07, 0.05)
     for f in (E0 + 50, E0 + 56):
         for b in ("foot.L", "foot.R", "arm.L", "arm.R", "body"):
             kf_bone(rig_capy, b, f, rot=(0.0, 0.0, 0.0))
@@ -1003,7 +1009,7 @@ def build_scene_04(hero_lib):
     P.yaw = ep.z
     C.yaw = ec.z
     P.idle(E0 + 71, E0 + 80, head_pitch=0.10)
-    C.idle(E0 + 51, E0 + 100, yaw=C.face((sled_end.x, sled_end.y)), head_pitch=0.10)
+    C.idle(E0 + 51, E0 + 100, yaw=C.face((sled_end.x, sled_end.y)), turn_frames=28, head_pitch=0.10)
     # rack next to the gondola station
     RACK = Vector((0.55, -41.9, 0.0))
     RACK.z = zs(RACK.x, RACK.y)

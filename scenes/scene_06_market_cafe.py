@@ -1363,7 +1363,7 @@ def build_scene_06(hero_lib):
              [(1001, (TABLE[0], -8.0, -1.4)), (1150, (TABLE[0] + 0.8, -9.0, -1.2)), (1300, (TABLE[0] - 0.8, -9.0, -1.0))], lens=24, fstop=5, seed=68, name="S06_08_OverShoulderCity", **K)
     add_shot(scene, col_cams, "09_VerandaOrbit", 1301, [(1301, (0.50, 0.40, DZ + 0.30)), (1450, (1.00, 0.40, DZ + 0.34)), (1600, (1.95, 0.37, DZ + 0.32))],
              [(1301, (TABLE[0], TABLE[1], DZ + 0.10)), (1450, (TABLE[0], TABLE[1], DZ + 0.12)), (1600, (TABLE[0], TABLE[1], DZ + 0.12))], lens=26, fstop=5, seed=69, name="S06_09_VerandaOrbit", **K)
-    add_shot(scene, col_cams, "10_SkyShow", 1601, [(1601, (1.5, -0.4, DZ + 0.12)), (1660, (1.5, -0.72, DZ + 0.21)), (1700, (1.5, -1.0, DZ + 0.22)), (1829, (1.5, -1.6, 0.25))],
+    add_shot(scene, col_cams, "10_SkyShow", 1601, [(1601, (1.5, -0.4, DZ + 0.12)), (1700, (1.5, -1.0, 0.18)), (1829, (1.5, -1.6, 0.25))],
              [(1601, (1.5, -9.0, 2.6)), (1700, (1.5, -9.5, 3.0)), (1829, (1.5, -8.0, 3.8))], lens=22, fstop=8, seed=70, name="S06_10_SkyShow", **K)
     add_shot(scene, col_cams, "11_Greeting", 1830, [(1830, (1.5, -1.6, 0.25)), (last, (1.5, -2.2, 0.35))],
              [(1830, (1.5, -7.0, 4.2)), (last, (1.5, -7.0, 4.3))], lens=20, fstop=8, seed=71, name="S06_11_Greeting", **K)

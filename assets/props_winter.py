@@ -455,48 +455,113 @@ def build_wooden_sled(col, name, loc=(0, 0, 0), rot_z=0.0, scale=1.0, rope=True,
 
 
 # ------------------------------------------------------------------ skis / board / poles for the heroes
+def _glide_shape(bm, x0, y_tip, y_tail, half_w, waist, thick, tip_rise, tail_rise, mat_of, n=56, blunt=2.4, z0=0.0006):
+    """Smooth ski / board body along Y (tip at y_tip < y_tail): rounded ends, side-cut, tip and tail curving up out of the snow and a
+    soft rounded cross-section.  mat_of(y, on_top) -> material index."""
+    L, prof = y_tail - y_tip, 20
+    rings = []
+    for i in range(n + 1):
+        t = 0.5 - 0.5 * math.cos(math.pi * i / n)                                # denser towards the ends
+        y = y_tip + L * t
+        e = abs(2.0 * t - 1.0)
+        cut = 1.0 - (1.0 - waist) * (1.0 - min(1.0, e / 0.72) ** 2)              # narrow under the boots, wide at the shoulders
+        end = max(0.0, 1.0 - max(0.0, (e - 0.72) / 0.28) ** blunt) ** (1.0 / blunt)   # rounded nose and tail
+        w = max(half_w * cut * end, half_w * 0.05)
+        up_a, up_b = max(0.0, (0.24 - t) / 0.24), max(0.0, (t - 0.84) / 0.16)
+        zc = z0 + tip_rise * up_a ** 2 + tail_rise * up_b ** 2
+        th = thick * (1.0 - 0.45 * e ** 2)
+        ring = []
+        for k in range(prof):
+            a = 2.0 * math.pi * k / prof
+            ca, sa = math.cos(a), math.sin(a)
+            px = math.copysign(abs(ca) ** 0.55, ca) * w
+            pz = math.copysign(abs(sa) ** 0.75, sa) * th * 0.5
+            ring.append(bm.verts.new((x0 + px, y, zc + th * 0.5 + pz)))
+        rings.append((y, ring))
+    for (ya, ra), (yb, rb) in zip(rings, rings[1:]):
+        for k in range(prof):
+            f = bm.faces.new((ra[k], ra[(k + 1) % prof], rb[(k + 1) % prof], rb[k]))
+            f.material_index = mat_of(0.5 * (ya + yb), 1 <= k <= prof // 2 - 2)
+            f.smooth = True
+    for ring, rev in ((rings[0][1], False), (rings[-1][1], True)):
+        f = bm.faces.new(ring[::-1] if rev else ring)
+        f.material_index = mat_of(y_tip if not rev else y_tail, False)
+        f.smooth = True
+
+
+def _pebble(bm, c, r, mat, p=0.55, nu=20, nv=12):
+    """smooth rounded block (super-ellipsoid): soft edges, no facets"""
+    pw = lambda v, e: math.copysign(abs(v) ** e, v)
+    rows = []
+    for j in range(1, nv):
+        b = -math.pi / 2 + math.pi * j / nv
+        rows.append([bm.verts.new((c[0] + r[0] * pw(math.cos(b), p) * pw(math.cos(2 * math.pi * i / nu), p),
+                                   c[1] + r[1] * pw(math.cos(b), p) * pw(math.sin(2 * math.pi * i / nu), p),
+                                   c[2] + r[2] * pw(math.sin(b), p))) for i in range(nu)])
+    lo, hi = bm.verts.new((c[0], c[1], c[2] - r[2])), bm.verts.new((c[0], c[1], c[2] + r[2]))
+    fs = [bm.faces.new((a[i], a[(i + 1) % nu], b[(i + 1) % nu], b[i])) for a, b in zip(rows, rows[1:]) for i in range(nu)]
+    fs += [bm.faces.new((lo, rows[0][(i + 1) % nu], rows[0][i])) for i in range(nu)] + [bm.faces.new((hi, rows[-1][i], rows[-1][(i + 1) % nu])) for i in range(nu)]
+    for f in fs:
+        f.material_index = mat
+        f.smooth = True
+
+
+SKI_BOOT_Y = -0.018          # the bindings sit under the feet of the pigeon in its riding stance (they used to be 2.5 cm of the set behind them)
+
+
 def build_ski_pair(col, name, scale=1.0, srgb=(0.9, 0.2, 0.1)):
-    """Two small skis (origin at the middle of the boots), facing -Y."""
+    """Two slim carving skis facing -Y: side-cut, tips curving up, glossy top with a white tip and tail, low rounded bindings."""
     bm = bmesh.new()
+    white = lambda y: -0.088 < y < -0.079 or -0.076 < y < -0.073 or 0.066 < y < 0.075
     for sx in (-0.012, 0.012):
-        _box_to_bm(bm, (sx, -0.004, 0.003), (0.008, 0.19, 0.005), 0)
-        _box_to_bm(bm, (sx, -0.100, 0.007), (0.008, 0.022, 0.005), 0)
-        _box_to_bm(bm, (sx, 0.0, 0.008), (0.012, 0.030, 0.007), 1)
-    return _finish(col, bm, name, [get_matte_material(name + "_Ski", srgb, rough=0.35, metallic=0.1),
-                                   get_matte_material("Mat_Ski_Binding", (0.1, 0.1, 0.12), rough=0.5, metallic=0.4)], scale=scale)
-
-
-def build_snowboard(col, name, scale=1.0, srgb=(0.1, 0.6, 0.9)):
-    bm = bmesh.new()
-    _box_to_bm(bm, (0, 0, 0.003), (0.034, 0.16, 0.005), 0)
-    _box_to_bm(bm, (0, -0.082, 0.007), (0.034, 0.014, 0.005), 0)
-    _box_to_bm(bm, (0, 0.082, 0.007), (0.034, 0.014, 0.005), 0)
-    for sy in (-0.03, 0.03):
-        _box_to_bm(bm, (0, sy, 0.009), (0.020, 0.012, 0.006), 1)
-    return _finish(col, bm, name, [get_matte_material(name + "_Board", srgb, rough=0.3, metallic=0.1),
-                                   get_matte_material("Mat_Ski_Binding", (0.1, 0.1, 0.12), rough=0.5, metallic=0.4)], scale=scale)
+        _glide_shape(bm, sx, -0.116, 0.091, 0.0062, 0.74, 0.0044, 0.0125, 0.0035, lambda y, top: 2 if (top and white(y)) else 0)
+        _pebble(bm, (sx, SKI_BOOT_Y, 0.0072), (0.0060, 0.0170, 0.0036), 1)                 # plate the foot stands on
+        _pebble(bm, (sx, SKI_BOOT_Y - 0.0155, 0.0098), (0.0056, 0.0040, 0.0040), 1)       # toe piece
+        _pebble(bm, (sx, SKI_BOOT_Y + 0.0145, 0.0102), (0.0050, 0.0042, 0.0046), 1)       # heel piece
+        _pebble(bm, (sx, SKI_BOOT_Y + 0.0155, 0.0145), (0.0026, 0.0030, 0.0014), 2)       # release lever
+    return _finish(col, bm, name, [get_matte_material(name + "_SkiGloss", srgb, rough=0.22, bump_str=0.0, coat=0.6),
+                                   get_matte_material("Mat_Ski_Binding_Soft", (0.09, 0.09, 0.11), rough=0.42, bump_str=0.0),
+                                   get_matte_material("Mat_Ski_White", (0.94, 0.95, 0.97), rough=0.25, bump_str=0.0, coat=0.5)], scale=scale, smooth=True)
 
 
 def build_snowboard_capy(col, name, scale=1.0):
-    """Snowboard in capybara style: brown board, little round ears and a cute face on the nose, cream belly stripe."""
+    """Snowboard in capybara style: a smooth freestyle board (side-cut, nose and tail curving up) in capybara brown with a cream belly
+    stripe; the nose is the head of the animal: rounded muzzle, nostrils, sleepy eyes, round ears."""
     bm = bmesh.new()
-    _box_to_bm(bm, (0, 0, 0.003), (0.034, 0.16, 0.005), 0)
-    _box_to_bm(bm, (0, -0.082, 0.007), (0.034, 0.014, 0.005), 0)
-    _box_to_bm(bm, (0, 0.082, 0.007), (0.034, 0.014, 0.005), 0)
-    _box_to_bm(bm, (0, 0.0, 0.0062), (0.012, 0.15, 0.0012), 3)               # cream stripe
-    for sy in (-0.03, 0.03):
-        _box_to_bm(bm, (0, sy, 0.009), (0.020, 0.012, 0.006), 1)
-    for sx in (-0.016, 0.016):                                                  # ears
-        _sphere(bm, (sx, -0.093, 0.013), (0.0065, 0.0065, 0.0065), 0, 1)
-        _sphere(bm, (sx, -0.093, 0.0135), (0.0035, 0.0035, 0.0035), 2, 1)
-    _sphere(bm, (0, -0.1, 0.0105), (0.016, 0.012, 0.0085), 0, 1)                # muzzle
-    _sphere(bm, (0, -0.1115, 0.0125), (0.0055, 0.0035, 0.0045), 1, 1)           # nose
-    for sx in (-0.009, 0.009):
-        _sphere(bm, (sx, -0.1045, 0.0165), (0.0028, 0.0022, 0.0028), 1, 1)    # eyes
-    return _finish(col, bm, name, [get_matte_material("Mat_CapyBoard_Brown", (0.50, 0.32, 0.16), rough=0.7, bump_str=0.2),
-                                   get_matte_material("Mat_CapyBoard_Dark", (0.05, 0.04, 0.04), rough=0.5),
-                                   get_matte_material("Mat_CapyBoard_Ear", (0.80, 0.55, 0.45), rough=0.8),
-                                   get_matte_material("Mat_CapyBoard_Cream", (0.93, 0.85, 0.65), rough=0.8)], scale=scale)
+    _glide_shape(bm, 0.0, -0.100, 0.092, 0.0185, 0.82, 0.0048, 0.0085, 0.0085, lambda y, top: 0 if top else 1, blunt=2.2)
+    # belly stripe: a thin inlay with tapered ends that follows the deck
+    n, rows = 40, []
+    for i in range(n + 1):
+        t = i / n
+        y = -0.062 + 0.134 * t
+        w = 0.0062 * max(0.0, 1.0 - abs(2 * t - 1) ** 3.0) ** 0.5 + 0.0002
+        tt = (y + 0.100) / 0.192
+        e = abs(2 * tt - 1)
+        z = 0.0006 + 0.0085 * max(0.0, (0.24 - tt) / 0.24) ** 2 + 0.0085 * max(0.0, (tt - 0.84) / 0.16) ** 2 + 0.0048 * (1 - 0.45 * e * e) + 0.00025
+        rows.append([bm.verts.new((sx * w, y, z)) for sx in (-1, 1)])
+    for a, b in zip(rows, rows[1:]):
+        f = bm.faces.new((a[0], a[1], b[1], b[0]))
+        f.material_index = 3
+        f.smooth = True
+    for sy in (-0.030, 0.030):                                                      # bindings: pad, high-back, strap
+        _pebble(bm, (0, sy, 0.0072), (0.0125, 0.0072, 0.0030), 1)
+        _pebble(bm, (0.0108, sy, 0.0112), (0.0022, 0.0060, 0.0050), 1)
+        _pebble(bm, (-0.0100, sy, 0.0098), (0.0024, 0.0052, 0.0030), 3)
+    # the head on the nose
+    _pebble(bm, (0, -0.088, 0.0128), (0.0150, 0.0170, 0.0068), 0, p=0.82, nu=32, nv=20)      # skull
+    _pebble(bm, (0, -0.1035, 0.0130), (0.0118, 0.0110, 0.0060), 0, p=0.70, nu=32, nv=20)    # blunt muzzle
+    _pebble(bm, (0, -0.1105, 0.0154), (0.0070, 0.0046, 0.0034), 4, p=0.80, nu=24, nv=14)    # dark nose
+    for sx in (-1, 1):
+        _pebble(bm, (sx * 0.0030, -0.1146, 0.0160), (0.0011, 0.0008, 0.0013), 1, p=1.0, nu=12, nv=8)       # nostrils
+        _pebble(bm, (sx * 0.0112, -0.0945, 0.0170), (0.0017, 0.0025, 0.0019), 1, p=1.0, nu=16, nv=10)      # eyes
+        _pebble(bm, (sx * 0.0117, -0.0957, 0.0181), (0.0006, 0.0007, 0.0006), 3, p=1.0, nu=8, nv=6)        # glint
+        _pebble(bm, (sx * 0.0112, -0.0785, 0.0192), (0.0042, 0.0028, 0.0046), 0, p=1.0, nu=20, nv=12)      # ears
+        _pebble(bm, (sx * 0.0114, -0.0803, 0.0194), (0.0027, 0.0016, 0.0031), 2, p=1.0, nu=16, nv=10)
+    return _finish(col, bm, name, [get_matte_material("Mat_CapyBoard_Fur", (0.52, 0.31, 0.16), rough=0.38, bump_str=0.0, coat=0.35),
+                                   get_matte_material("Mat_CapyBoard_Black", (0.05, 0.04, 0.04), rough=0.35, bump_str=0.0),
+                                   get_matte_material("Mat_CapyBoard_EarIn", (0.80, 0.55, 0.45), rough=0.6, bump_str=0.0),
+                                   get_matte_material("Mat_CapyBoard_Belly", (0.93, 0.85, 0.65), rough=0.4, bump_str=0.0, coat=0.3),
+                                   get_matte_material("Mat_CapyBoard_Nose", (0.20, 0.12, 0.08), rough=0.45, bump_str=0.0)], scale=scale, smooth=True)
 
 
 def build_ski_pole(col, name, scale=1.0):
