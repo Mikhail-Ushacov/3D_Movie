@@ -559,17 +559,17 @@ def scene5(m, cues):
     AIR_C = [(2686, 2718), (3073, 3113), (4416, 4541)]     # capybara: take-off, landing (the last one: over the arch)
     AIR_P = [(2647, 2673), (4451, 4511)]                   # pigeon (the last one: through the arch)
     LIP, LAND = AIR_C[2]
-    G_P, G_C, STOP_C, STOP_P = 4910, 4990, 5220, 5230
+    G_P, G_C, STOP_C, STOP_P = 4795, 4845, 5030, 5040
     P_SNOW, C_SNOW = 1028, 1052                           # from the planks of the platform on to the snow
     SLOW_M = (4395, 4560, 0.605)                          # the tempo of the music dips with the slow motion and is back on the landing
     # ---- MUSIC STARTS WITH THE DESCENT.  "Carol of the Bells" (US Air Force Band, public domain): its first note (1.37 s of the file)
     #      sounds on the push-off, the quiet bars lie under the slow flight over the arch
     #      (the music slows down with the picture: `slow`) and the big "drop" (141.0 s) falls on the landing, where time runs normally again
     a0 = GO - 2
-    m.music_item(S, "songs/Free/FREE_05", at=a0, to=5080, src_in=1.30, slow=SLOW_M, cuts=[(87.44, 92.70)], fi=0.05, fo=1.5, lufs=-19, gain=1.0,
+    m.music_item(S, "songs/Free/FREE_05", at=a0, to=4965, src_in=1.30, slow=SLOW_M, cuts=[(87.44, 92.70)], fi=0.05, fo=1.5, lufs=-19, gain=1.0,
                  auto=[(a0, 11), (a0 + 105, 10), (a0 + 140, 5), (1660, 4), (1735, 0), (1850, 0), (1880, 7), (2040, 7), (2110, 0), (2400, 0), (2430, 7), (2540, 7), (2590, 0),
-                       (3215, 0), (3250, 7), (3345, 7), (3395, 0), (4215, 0), (4240, 6), (4455, 6), (4500, 1.0), (4910, 1.0), (5080, 0)])
-    m.music_item(S, "songs/Free/FREE_02", at=4942, to=6000 + 48, fi=2.5, fo=4.0, lufs=-21)      # after the finish: "Silent Night" for the dusk
+                       (3215, 0), (3250, 7), (3345, 7), (3395, 0), (4215, 0), (4240, 6), (4455, 6), (4500, 1.0), (4795, 1.0), (4965, 0)])
+    m.music_item(S, "songs/Free/FREE_02", at=4827, to=6000 + 48, fi=2.5, fo=4.0, lufs=-21)      # after the finish: "Silent Night" for the dusk
 
     # ---- ambience
     m.amb_item(S, GOND + "01", 1, 345, gain=-11, fi=1.0, fo=3.5, lp=500)                       # inside the cabin (08/02 is clipped: not used any more)
@@ -670,26 +670,28 @@ def scene5(m, cues):
     snow_land(m, S, LAND, gain=-4, k=0)
     pigeon(m, S, LAND + 34, gain=-17, pan=0.3, k=1)
 
-    # ---- the finish gate: pigeon 4910, capybara 4990
+    # ---- the finish gate: pigeon 4795, capybara 4845
     for g, pan, ch in ((G_P, 0.3, (0.0, 4.5)), (G_C, -0.3, (5.5, 4.5))):
         m.sfx_item(S, A19 + "34", g - 20, trim=(0.0, 4.0), gain=-22, pan=-pan, lp=7000, fi=0.4, fo=1.0)
         m.sfx_item(S, CROWD + "16", g + 2, trim=ch, gain=-26, pan=pan, lp=5500, fi=0.3, fo=1.5, verb=("valley", -8))
         m.sfx_item(S, BELL + "16", g, gain=-20, pan=pan, verb=("yard", -10), sync=0.3)
 
-    # ---- arrival: braking scrapes end on the stop frames, joy hops, the hug, the gear
-    for f, pan, g in ((STOP_C - 14, -0.2, -12), (STOP_P - 13, 0.25, -14)):
-        m.sfx_item(S, A19 + "02", f, peak=f, trim=(3.4, 1.0), gain=g, pan=pan, lp=6000, fi=0.05, fo=0.3)
-    capy(m, S, 5236, gain=-13, rate=1.2, pan=-0.2)
-    flap(m, S, 5244, gain=-16, pan=0.3)
-    pigeon(m, S, 5266, gain=-15, pan=0.3, k=0)
-    m.sfx_item(S, R20 + "29", 5290, trim=(1.3, 0.55), gain=-17, lp=6000, fo=0.2, sync=0.2)       # the hug: jackets rub together
-    m.sfx_item(S, FOLEY + "12", 5292, gain=-22, lp=3500, sync=0.3)
-    capy(m, S, 5304, gain=-13, rate=0.92, pan=-0.2, kind="happy")
-    for i, f in enumerate((5340, 5372)):                                                        # bindings opened, the gear laid down gently
+    # ---- arrival: braking scrapes in the middle of the ~80 frame braking, joy hops, the hug, the gear
+    for f, pan, g in ((STOP_C - 46, -0.2, -12), (STOP_P - 46, 0.25, -14)):
+        m.sfx_item(S, A19 + "02", f, peak=f, trim=(3.4, 1.0), gain=g, pan=pan, lp=6000, fi=0.05, fo=0.5)
+    capy(m, S, 5046, gain=-13, rate=1.2, pan=-0.2)
+    flap(m, S, 5054, gain=-16, pan=0.3)
+    pigeon(m, S, 5076, gain=-15, pan=0.3, k=0)
+    m.sfx_item(S, R20 + "29", 5106, trim=(1.3, 0.55), gain=-17, lp=6000, fo=0.2, sync=0.2)       # the hug: jackets rub together
+    m.sfx_item(S, FOLEY + "12", 5108, gain=-22, lp=3500, sync=0.3)
+    capy(m, S, 5120, gain=-13, rate=0.92, pan=-0.2, kind="happy")
+    for i, f in enumerate((5152, 5216)):                                                        # bindings open, they jump off (5158 / 5222) and land in the snow 15 frames later
         pan = -0.2 + 0.4 * i
         m.sfx_item(S, A19 + "06", f, peak=f, trim=(0.4, 1.4) if i == 0 else (8.0, 1.4), gain=-18, pan=pan, lp=7000)
-        snow_land(m, S, f + 12, gain=-19, pan=pan, k=2 + i, foam=False)
-    for i, f in enumerate((5398, 5412)):                                                        # ... and picked up
+        snow_land(m, S, f + 21, gain=-14, pan=pan, k=2 + i, foam=False)
+    flap(m, S, 5224, gain=-17, pan=0.2)
+    m.sfx_item(S, A19 + "07", 5300, trim=(4.9, 1.0), gain=-22, pan=0.2, sync=0.3, fo=0.2)           # the poles are laid on the skis
+    for i, f in enumerate((5320, 5328)):                                                        # ... and the gear is picked up
         m.sfx_item(S, FOLEY + "01", f, gain=-23, pan=-0.2 + 0.4 * i, lp=3500, rate=1.1, sync=0.3)
         m.sfx_item(S, R20 + "29", f + 2, trim=(3.0, 0.8), gain=-24, pan=-0.2 + 0.4 * i, lp=6000, fo=0.2)
     walk(m, S, sc, "capy", 5440, 5745, "crunch", gain=3)                                        # the walk into the village
