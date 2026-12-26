@@ -731,7 +731,7 @@ def scene6(m, cues):
     # onto the chairs: capybara seated 618, pigeon 624
     m.sfx_item(S, FOLEY + "12", 618, peak=618, gain=-16, lp=3500, pan=-0.2)
     m.sfx_item(S, FOLEY + "10", 619, peak=621, trim=(0.4, 1.1), gain=-18, lp=4500, pan=-0.2)
-    flap(m, S, 608, gain=-18, pan=0.2)
+    flap(m, S, 604, gain=-18, pan=0.2)
     m.sfx_item(S, FOLEY + "12", 624, peak=624, gain=-21, rate=1.25, lp=4500, pan=0.2)
     # ---- the mugs are full and steaming: only the warm room, a purr (no pouring, no stirring in the picture)
     m.amb_item(S, "sfx/06_water_onsen/08", 690, 1010, gain=-24, fi=3.0, fo=3.0, lp=5000, pan=0.3)   # hiss of steam

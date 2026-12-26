@@ -20,7 +20,7 @@ from core.compat import (
     get_mat_tree, set_bsdf, srgb_to_linear, rec_interp_path,
 )
 from core.materials import get_snow_material, get_wood_material, get_matte_material, get_emissive_material
-from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop
+from core.animation import pose_pigeon_seated, pose_capybara_seated, key_pigeon_root_drop, PIGEON_SEAT_DROP
 from core import animation
 from core.camera import add_shot
 from core.choreo import Actor
@@ -42,7 +42,8 @@ from assets.props_extra import animate_flicker
 SCENE = "06_Market_Cafe"
 DZ = 0.10                           # veranda deck height above the plaza
 TABLE = (1.50, -0.20)
-TAIL_TUCKED, TAIL_SEATED = 1.95, 0.30      # tail_base rotation (rad): pressed to the back / resting in the chair gap
+TAIL_HOP, TAIL_SEATED = 0.85, 0.30         # tail_base rotation (rad): raised for balance in the hop (~38 deg above the horizon) / resting in the chair gap
+SIT_FWD = 0.038                            # the pigeon flies this far in front of its place: the tail passes in front of the chair back, not through it
 PIGEON_CX = TABLE[0] - 0.144            # pigeon's chair/seat x: far enough that its chest stays clear of the table disc (r=0.087)
 STREET_Y = -0.10
 STALLS_N = [-5.36, -4.38, -3.40, -2.42, -1.44]
@@ -921,6 +922,30 @@ def dusk_to_night(world, f0=940, f1=1110, cam_to=0.30, light_to=0.26):
             sock.keyframe_insert("default_value", frame=timing.T(fr))
 
 
+def pigeon_sits_down(rig, f_stand, f0, a, b, yaw0, yaw1):
+    """The pigeon hops sideways from a (take-off f0) in front of the chair back and glides back and down on to the cushion at b in one movement.
+    It flies SIT_FWD nearer to the table, so the tail clears the chair back and only needs a small lift; on the way back the tail sinks into
+    the gap between the posts (the seat is short: there is no room to stand on it)."""
+    ss = lambda x_: (lambda c_: c_ * c_ * (3 - 2 * c_))(max(0.0, min(1.0, x_)))
+    yaw_m = math.pi / 2                                   # square to the chair while the wide end of the tail passes between the posts
+    set_key_interp('BEZIER')
+    for k in range(0, 45):
+        e = ss(k / 20.0)
+        pos = Vector(a).lerp(b, e) + Vector((SIT_FWD * (ss(k / 9.0) - ss((k - 17) / 9.0)), 0.0, math.sin(math.pi * e) * 0.04))
+        kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, yaw0 + (yaw_m - yaw0) * e + (yaw1 - yaw_m) * ss((k - 28) / 16.0)))
+    # (frame, legs forward, how far down it sits 0..1, lean, wings)
+    for f, leg, sit, lean, wing in ((f_stand + 1, 0.0, 0.0, 0.0, 0.0), (f0 - 4, 0.0, 0.0, 0.10, 0.04), (f0, 0.0, 0.0, 0.02, 0.30), (f0 + 9, -0.42, 0.0, 0.05, 0.42),
+                                    (f0 + 16, -0.45, 0.0, 0.02, 0.42), (f0 + 21, -0.30, 0.25, 0.02, 0.34),
+                                    (f0 + 29, 1.15, 1.0, 0.10, 0.14), (f0 + 40, 1.15, 1.0, 0.06, 0.06)):
+        pose_pigeon_seated(rig, f, leg_angle=leg, lean=lean, wing_spread=wing, drop=PIGEON_SEAT_DROP)
+        key_pigeon_root_drop(rig, f, PIGEON_SEAT_DROP * sit)
+        for t in "LR":
+            kf_bone(rig, f"foot.{t}", f, rot=(0.45 * sit, 0.0, 0.0))
+    # the tail: rises with the take-off, sinks to the height of the gap with the landing, a small settling swing
+    for f, v in ((f_stand + 1, 0.0), (f0 - 4, 0.06), (f0 + 8, TAIL_HOP), (f0 + 14, TAIL_HOP), (f0 + 26, TAIL_SEATED), (f0 + 32, TAIL_SEATED + 0.06), (f0 + 41, TAIL_SEATED)):
+        kf_bone(rig, "tail_base", f, rot=(v, 0.0, 0.0))
+
+
 def build_scene_06(hero_lib):
     animation.set_smooth(True)
     off, total = timing.begin_scene(SCENE)
@@ -1026,24 +1051,21 @@ def build_scene_06(hero_lib):
     # onto the chairs
     set_key_interp('BEZIER')
     seat_z = DZ + 0.049
-    pose_pigeon_seated(rig_pigeon, F_WP + 1, leg_angle=0.0, lean=0.0, wing_spread=0.0)
-    kf_bone(rig_pigeon, "tail_base", F_WP + 1, rot=(0.0, 0.0, 0.0))
-    kf_bone(rig_pigeon, "tail_base", F_WP + 14, rot=(TAIL_TUCKED, 0.0, 0.0))     # tail pressed up against the back while it hops onto the chair
     seat_yaw = {}                             # final yaw of each hero on the chair (held to the end: no slow 360-degree drift)
-    for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, F_WC + 2, C.yaw), (rig_pigeon, cx_p, 1.45, F_WP + 16, P.yaw)):
+    for rig, cx, yaw, f0, y_in in ((rig_capy, cx_c, -1.45, F_WC + 2, C.yaw), (rig_pigeon, cx_p, 1.45, F_WP + 12, P.yaw)):
         a = _rig_loc_at(rig, F_WC + 1)
         kf_obj(rig, f0, loc=tuple(a), rot=(0, 0, y_in))
         dyaw = (yaw - y_in + math.pi) % (2 * math.pi) - math.pi
         seat_yaw[rig.name] = y_in + dyaw
         b = Vector((cx, TABLE[1] + 0.01, seat_z))
+        if rig is rig_pigeon:
+            pigeon_sits_down(rig, F_WP, f0, a, b, y_in, y_in + dyaw)
+            continue
         for k in range(0, 21, 2):
             u = k / 20.0
             e = u * u * (3 - 2 * u)
             pos = Vector(a).lerp(b, e) + Vector((0, 0, math.sin(math.pi * e) * 0.04))
             kf_obj(rig, f0 + k, loc=tuple(pos), rot=(0, 0, y_in + dyaw * e))
-    pose_pigeon_seated(rig_pigeon, F_WP + 40, leg_angle=1.15, lean=0.06, wing_spread=0.06)
-    kf_bone(rig_pigeon, "tail_base", F_WP + 40, rot=(TAIL_TUCKED, 0.0, 0.0))     # stays tucked until it has sat down
-    kf_bone(rig_pigeon, "tail_base", F_WP + 58, rot=(TAIL_SEATED, 0.0, 0.0))    # then relaxes into the gap in the chair back
     pose_capybara_seated(rig_capy, F_WC + 26, lean=0.04, foot_tuck=0.38)
     for f in range(637, last + 1, 14):
         sec = f / 24.0
