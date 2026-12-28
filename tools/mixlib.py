@@ -31,7 +31,7 @@ def resolve(spec):
         raise FileNotFoundError(spec)
     for fn in sorted(os.listdir(d)):
         b, ext = os.path.splitext(fn)
-        if ext.lower() not in _EXT or "generated" in fn.lower():
+        if ext.lower() not in _EXT or "generated" in fn.lower() or "849980" in fn:       # 849980 = a robot voice saying "capybara"
             continue
         if pref.isdigit():
             ok = b.startswith(pref + "_")
@@ -355,11 +355,11 @@ for _s in range(1, 7):
     START[_s] = _acc
     _acc += LEN[_s]
 TOTAL_FRAMES = _acc
-# clips of the edit (render/render 25.12): (file name, scene, first frame, last frame)  (scene-local, inclusive)
-CLIPS = [("01_China_Street", 1, 1, 2160), ("02_Onsen_Courtyard", 2, 1, 2000), ("02_part_2000-3600", 2, 2000, 3600), ("03_CableCar", 3, 1, 2400), ("04_Sledding", 4, 1, 2880),
+# clips of the edit (render/render 27.12): (file name, scene, first frame, last frame)  (scene-local, inclusive)
+CLIPS = [("01_China_Street", 1, 1, 2160), ("02_Onsen_Courtyard", 2, 1, 3600), ("03_CableCar", 3, 1, 2400), ("04_Sledding", 4, 1, 2880),
          ("05_SkiDescent", 5, 1, 6000), ("06_Market_Cafe", 6, 1, 1990)]
-# this clip starts with the last frame of the clip before it: its sound runs on without a stutter
-OVERLAP = {"02_part_2000-3600": 1}
+# {clip name: 1} for a clip that starts with the last frame of the clip before it: its sound runs on without a stutter (none in 27.12)
+OVERLAP = {}
 
 
 def gt(scene, f):
@@ -380,6 +380,11 @@ class Mix:
         self.log = []
         self._last = {}
         self.steps = []           # (scene, frame, surface, spec) of every single footstep
+        self.rides = {"music": [], "amb": [], "sfx": []}     # bus -> [(seconds, dB)] fader automation
+
+    def ride(self, bus, scene, keys):
+        """fader automation of a whole bus: keys = [(scene frame, dB)], linear in between.  Give every scene keys from 1 to its end"""
+        self.rides[bus] += [(gt(scene, f), d) for f, d in keys]
 
     # ---------- helpers
     def _put(self, bus, x, t):
@@ -532,7 +537,7 @@ class Mix:
             self.duck.append((t0, t0 + len(x) / SR + hold, depth))
         self.log.append(("sfx", scene, spec, round(t0, 2), round(t0 + len(x) / SR, 2)))
 
-    def step(self, scene, spec, f, gain=0.0, pan=0.0, rate=1.0, length=0.36, lp=None, hp=None, surface=""):
+    def step(self, scene, spec, f, gain=0.0, pan=0.0, rate=1.0, length=0.36, lp=None, hp=None, surface="", cut=None):
         """ONE footstep: a clean single step of the recording(s) `spec`, its contact exactly on (sub)frame f"""
         spec = self.pick(spec)
         bank = step_bank(spec, length)
@@ -543,6 +548,8 @@ class Mix:
         self._last[k] = i
         rate = rate * (1.0 + float(self.rng.uniform(-0.05, 0.05)))
         x = resample(bank[i][0], rate)
+        if cut and len(x) > cut * SR:                       # shorten it (soft end): the next step follows at once
+            x = x[:int(cut * SR)] * fade_env(int(cut * SR), 0.0, cut * 0.5)[:, None]
         if hp or lp:
             x = filt(x, hp=hp, lp=lp)
         x = pan_apply(x * db(gain + float(self.rng.uniform(-1.5, 1.5))), np.full(len(x), pan, np.float32))
@@ -571,14 +578,43 @@ class Mix:
         d = uniform_filter1d(d, size=int(0.45 * rate), mode="nearest")
         return np.interp(np.arange(self.n) / SR, np.arange(m) / rate, d)
 
+    def ride_env(self, bus):
+        k = sorted(self.rides[bus]) or [(0.0, 0.0)]
+        t = np.arange(0, self.n / SR + 0.05, 0.05)
+        d = np.interp(t, [a for a, _ in k], [b for _, b in k])
+        return (10.0 ** (np.interp(np.arange(self.n) / SR, t, d) / 20.0)).astype(np.float32)[:, None]
+
+    @staticmethod
+    def carve(music, world, start=-5.0, ratio=0.4, depth=3.5):
+        """the music makes room for the world: gain (dB <= 0) that dips only while effects + ambience come within `start` dB of the music in
+        the band of the details (300-6000 Hz).  Fast down (80 ms), slow up (0.7 s): heard as clarity, not as pumping"""
+        h = SR // 50
+        lv = []
+        for x in (music, world):
+            y = filt(x.mean(axis=1), hp=300, lp=6000)
+            y = y[: len(y) // h * h].reshape(-1, h)
+            lv.append(10 * np.log10((y ** 2).mean(axis=1) + 1e-9))
+        from scipy.ndimage import uniform_filter1d
+        mus = uniform_filter1d(lv[0], 50)                          # 1 s mean of the music, the effects stay fast
+        want = -np.clip((lv[1] - mus - start) * ratio, 0.0, depth)
+        want[mus < -60] = 0.0
+        g, cur, a0, a1 = np.empty(len(want)), 0.0, np.exp(-1 / 4.0), np.exp(-1 / 35.0)
+        for i, v in enumerate(want):
+            k = a0 if v < cur else a1
+            cur = v + (cur - v) * k
+            g[i] = cur
+        return np.interp(np.arange(len(music)) / h, np.arange(len(g)) + 0.5, g)
+
     def render(self, target_lufs=-16.0, ceiling=-1.5, sfx_trim=4.0, amb_trim=0.0):
         de = (10.0 ** (self.duck_env() / 20.0)).astype(np.float32)
-        music = self.music * de[:, None]
+        music = self.music * de[:, None] * self.ride_env("music")
         n_end = int(TOTAL_FRAMES / FPS * SR)
-        sfxb = self.sfx * db(sfx_trim)
-        ambb = self.amb * db(amb_trim)
+        sfxb = limiter(self.sfx * db(sfx_trim) * self.ride_env("sfx"), -3.0, release=0.09)     # the bangs are caught here, so they do not pull the music down
+        ambb = self.amb * db(amb_trim) * self.ride_env("amb")
         if self.duck_amb:
             ambb = ambb * (10.0 ** (self.duck_env(self.duck_amb) / 20.0)).astype(np.float32)[:, None]
+        self.carve_db = self.carve(music, sfxb + ambb)
+        music = music * (10.0 ** (self.carve_db / 20.0)).astype(np.float32)[:, None]
         mix = (music + ambb + sfxb)[:n_end]
         mix = mix * fade_env(len(mix), 0.05, 1.3)[:, None]              # the film ends softly, not in the middle of a bang
         lu = loudness_lufs(mix)

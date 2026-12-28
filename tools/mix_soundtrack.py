@@ -1,4 +1,4 @@
-"""Build the film soundtrack from the real files in sounds/ and put it into the MP4 files of render/render 25.12.
+"""Build the film soundtrack from the real files in sounds/ and put it into the MP4 files of render/render 27.12.
 
     py -3 tools/mix_soundtrack.py                 # mix, write WAV/MP3 + stems, replace the audio in the MP4 clips
     py -3 tools/mix_soundtrack.py --no-mux        # only the audio files (render/audio/final/)
@@ -6,7 +6,7 @@
 
 Needs render/audio/motion_cues.json (blender -b film.blend --python tools/probe_motion_cues.py).
 Geometry of steps / cars / cameras: tools/audio_geometry.py.
-The cue sheet is core/cue_sheet.py.  Videos with the old sound are kept in render/_backup_25.12_old_sound/.
+The cue sheet is core/cue_sheet.py.  Videos with the old sound are kept in render/_backup_27.12_old_sound/.
 """
 import os
 import sys
@@ -24,8 +24,8 @@ sys.path.insert(0, ROOT)
 import mixlib as ml  # noqa: E402
 
 
-VIDEO_DIR = os.path.join(ROOT, "render", "render 25.12")
-BACKUP_DIR = os.path.join(ROOT, "render", "_backup_25.12_old_sound")
+VIDEO_DIR = os.path.join(ROOT, "render", "render 27.12")
+BACKUP_DIR = os.path.join(ROOT, "render", "_backup_27.12_old_sound")
 
 
 def write_wav(path, x):
@@ -33,11 +33,42 @@ def write_wav(path, x):
     sf.write(path, np.clip(x, -1, 1), ml.SR, subtype="PCM_16")
 
 
+def one_scene(sc):
+    """worker: the raw buses of one scene (a scene may ring 14 s into its neighbours)"""
+    cues = json.load(open(os.path.join(ROOT, "render", "audio", "motion_cues.json"), encoding="utf-8"))
+    from core import cue_sheet
+    m = ml.Mix(seed=11 + sc)
+    cue_sheet.apply(m, cues, only=sc)
+    a = max(0, int((ml.gt(sc, 1) - 14) * ml.SR))
+    b = min(m.n, int((ml.gt(sc, ml.LEN[sc]) + 14) * ml.SR))
+    for k in ("music", "amb", "sfx"):
+        x = getattr(m, k)
+        assert not x[:a:97].any() and not x[b::97].any(), f"scene {sc}: {k} runs too far into another scene"
+    return a, [getattr(m, k)[a:b].copy() for k in ("music", "amb", "sfx")], m.duck, m.duck_amb, m.used, m.log, m.steps, m.rides
+
+
+def build():
+    """all scenes, five at a time (about 1 GB of memory each)"""
+    from concurrent.futures import ProcessPoolExecutor
+    m = ml.Mix()
+    with ProcessPoolExecutor(5) as ex:
+        for a, buses, duck, duck_amb, used, log, steps, rides in ex.map(one_scene, range(1, 7)):
+            for k, x in zip(("music", "amb", "sfx"), buses):
+                getattr(m, k)[a:a + len(x)] += x
+                m.rides[k] += rides[k]
+            m.duck += duck
+            m.duck_amb += duck_amb
+            m.used += used
+            m.log += log
+            m.steps += steps
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-mux", action="store_true")
     ap.add_argument("--mux-only", action="store_true", help="put the WAVs that are already in render/audio/final into the MP4s")
-    ap.add_argument("--swap", action="store_true", help="only swap the staged MP4s in (render/_mp4_new -> render/render 25.12)")
+    ap.add_argument("--swap", action="store_true", help="only swap the staged MP4s in (render/_mp4_new -> render/render 27.12)")
     ap.add_argument("--scenes", default="")
     ap.add_argument("--target-lufs", type=float, default=-16.0)
     a = ap.parse_args()
@@ -46,16 +77,14 @@ def main():
         return stage_and_swap(only)
     if a.swap:
         return stage_and_swap(only, swap_only=True)
-    cues = json.load(open(os.path.join(ROOT, "render", "audio", "motion_cues.json"), encoding="utf-8"))
-    from core import cue_sheet
-    m = ml.Mix()
-    cue_sheet.apply(m, cues)
+    m = build()
     bad = [s for s in m.used if "generated" in ml.resolve(s).lower()]
     assert not bad, bad
     print(f"[mix] {len(m.log)} cues, {len(set(m.used))} different files")
     lu0, lu1, tp = m.render(a.target_lufs)
     print(f"[mix] loudness before master {lu0:.1f} LUFS -> {lu1:.1f} LUFS, true peak {tp:.1f} dBTP")
 
+    print(f"[mix] music makes room for the world: mean {m.carve_db.mean():.1f} dB, deepest {m.carve_db.min():.1f} dB")
     out = os.path.join(ROOT, "render", "audio", "final")
     rep = []
     # --- validator: music present everywhere, scene by scene (1 s rms of the music bus)

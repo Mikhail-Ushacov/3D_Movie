@@ -8,11 +8,12 @@
       "now": "ONE real capybara call (sfx/19/10, a single 1.0 s call) + guinea-pig squeaks/purrs (19/12, 20/16, 20/18, 20/19) + pig snorts (21/12, 21/13) as stand-ins (pool in cue_sheet._VOICE)",
       "need": "5-10 separate calls of capybara or similar cute rodent (whistle 'wheek', click, purr, short bark); dry, no background, no human voice",
       "queries": ["capybara", "capybara whistle", "capybara call", "hydrochoerus", "cavy", "guinea pig wheek", "nutria", "coypu", "agouti", "paca"],
-      "tried_no_cc0": ["capybara (only 849980, already used)"],
+      "tried_no_cc0": ["capybara (only 849980, already used)", "capybara CC0 rechecked 2026-12-28: still only 849980; real recordings exist only as CC BY (Stan Rullman via iNaturalist) / CC BY-SA (Wikimedia video) - rejected per licence rule, needs user decision on credits", "hydrochoerus", "nutria", "coypu", "agouti", "paca - all empty CC0 2026-12-28"],
       "avoid": ["human imitation", "music", "loud room noise", "dog/cat sounds"],
       "accept": "tools/sound_segments.py shows >= 3 separate voiced segments; peak >= -20 dB; no speech",
       "wire": "cue_sheet._VOICE (add tuples spec, trim, rate, gain-offset to 'call' / 'happy' / 'snort')",
-      "status": "open"
+      "status": "open",
+      "candidates": [{"file": "sfx/23_missing_2026_12_28/01", "note": "hoary marmot whistles 822939: 5 clean whistles at 0.0/1.5/3.0/5.2/7.7 s - audition as capybara whistle"}, {"file": "sfx/23_missing_2026_12_28/04", "note": "Guinea Pigs #2 547393: many separate calls, trim pool"}, {"file": "sfx/23_missing_2026_12_28/03", "note": "angry guinea pig 460093: loud bursts 24.8-32 s"}, {"file": "sfx/23_missing_2026_12_28/02", "note": "prairie dogs 205929: ~55 tiny chirps, probably too small/colony - audition sceptically"}]
     },
     {
       "id": "W02", "priority": "P1", "kind": "sfx", "scene": [4, 5],
@@ -62,7 +63,7 @@
       "accept": "isolated pass or creak (rms rises and falls), no speech",
       "wire": "scene3()/scene5() tower loops",
       "status": "candidate",
-      "candidates": [{"freesound": 180942, "note": "downloaded as 21/08 (chairlift 1, 37 s): used for the S3 station"}, {"freesound": 263134, "note": "chairlift.aif, 65 s, not yet checked"}, {"freesound": 379326, "note": "ski_lift.wav, 8 s, not yet checked"}]
+      "candidates": [{"freesound": 180942, "note": "downloaded as 21/08 (chairlift 1, 37 s): used for the S3 station"}, {"freesound": 263134, "note": "chairlift.aif, 65 s, not yet checked"}, {"freesound": 379326, "note": "ski_lift.wav, 8 s, not yet checked"}, {"freesound": 585385, "note": "downloaded 2026-12-28 as sfx/23/09: 234 s continuous machinery hum, no isolated seat-landing event - reject for S3 293/330"}, {"freesound": 819799, "note": "downloaded 2026-12-28 as sfx/23/10: base station with voices per description - reject for S3 293/330 pending listen"}, {"freesound": 868289, "note": "downloaded 2026-12-28 as sfx/23/11: ropeway cabin door SHUTTING+latching 2.4 s CC0 - wire at S4 2519 and S5 1064 (gondola close)"}]
     },
     {
       "id": "W06", "priority": "P2", "kind": "sfx", "scene": [4, 5],
