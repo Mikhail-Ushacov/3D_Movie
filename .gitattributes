@@ -1,0 +1,2 @@
+# The finished film is over the 100 MB limit of plain git
+/Snow_film_final.mp4 filter=lfs diff=lfs merge=lfs -text
